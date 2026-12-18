@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import json
 import sys
 import webbrowser
@@ -252,8 +253,11 @@ def _build_parser(prog: str = "redmi-ai") -> argparse.ArgumentParser:
     ui_parser.add_argument(
         "--port",
         type=int,
-        default=8765,
-        help="Puerto HTTP/WebSocket local (por defecto: 8765; 0 para automático).",
+        default=None,
+        help=(
+            "Puerto HTTP/WebSocket local (por defecto: 8765 con salto automático "
+            "si está ocupado; 0 para aleatorio)."
+        ),
     )
     ui_parser.add_argument(
         "--no-browser",
@@ -822,6 +826,42 @@ def _handle_permission(
     return _emit_controlled_action_result(result, as_json=as_json)
 
 
+async def _start_ui_server_with_fallback(
+    *,
+    runner: AdbRunner,
+    host: str,
+    requested_port: int | None,
+    logs_dir: Path,
+    include_sensitive: bool,
+    telemetry_interval: float,
+    candidate_ports: tuple[int, ...] = (8765, 8766, 8767, 8768, 8769, 8770, 0),
+):
+    from redmi_ai.web.server import SaludMovilServer
+
+    ports = (requested_port,) if requested_port is not None else candidate_ports
+    last_err: OSError | None = None
+    for port_try in ports:
+        server = SaludMovilServer(
+            runner=runner,
+            host=host,
+            port=port_try,
+            logs_dir=logs_dir,
+            include_sensitive=include_sensitive,
+            telemetry_interval=telemetry_interval,
+        )
+        try:
+            await server.start()
+            return server
+        except OSError as exc:
+            await server.stop()
+            if exc.errno == errno.EADDRINUSE:
+                last_err = exc
+                continue
+            raise
+    assert last_err is not None
+    raise last_err
+
+
 def _handle_ui(
     runner: AdbRunner,
     args: argparse.Namespace,
@@ -831,26 +871,41 @@ def _handle_ui(
     include_sensitive: bool,
 ) -> int:
     del requested_serial, as_json
-    from redmi_ai.web.server import SaludMovilServer
 
     if args.host != "127.0.0.1":
         raise ValueError(
             f"SaludMovil solo puede escuchar en '127.0.0.1' por seguridad (recibido: {args.host!r})."
         )
-    if isinstance(args.port, bool) or args.port < 0 or args.port > 65535:
+    if args.port is not None and (
+        isinstance(args.port, bool) or args.port < 0 or args.port > 65535
+    ):
         raise ValueError(f"Puerto inválido: {args.port!r}")
     interval = _validate_positive_number(args.interval, "interval")
 
-    async def _serve() -> None:
-        server = SaludMovilServer(
-            runner=runner,
-            host=args.host,
-            port=args.port,
-            logs_dir=args.logs_dir,
-            include_sensitive=include_sensitive,
-            telemetry_interval=interval,
-        )
-        await server.start()
+    async def _serve() -> int:
+        try:
+            server = await _start_ui_server_with_fallback(
+                runner=runner,
+                host=args.host,
+                requested_port=args.port,
+                logs_dir=args.logs_dir,
+                include_sensitive=include_sensitive,
+                telemetry_interval=interval,
+            )
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE and args.port is not None:
+                print(
+                    f"El puerto {args.port} ya está en uso en 127.0.0.1. "
+                    "Ejecuta sin '--port' o usa '--port 0' para elegir un puerto libre automáticamente.",
+                    file=sys.stderr,
+                )
+                return 1
+            raise
+
+        if args.port is None and server.port != 8765:
+            print(
+                f"Aviso: el puerto 8765 está ocupado; iniciando en el puerto libre {server.port}."
+            )
         print(f"SaludMovil Cockpit iniciado en: {server.url}")
         print("Presiona Ctrl+C para detener el servidor local.")
         if not args.no_browser:
@@ -859,9 +914,9 @@ def _handle_ui(
             await asyncio.Future()
         finally:
             await server.stop()
+        return 0
 
-    asyncio.run(_serve())
-    return 0
+    return asyncio.run(_serve())
 
 
 _COMMAND_HANDLERS: dict[str, Callable[..., int]] = {

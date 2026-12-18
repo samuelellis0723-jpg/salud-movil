@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
+import socket
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-from redmi_ai.cli import main
+from redmi_ai.android.adb import SubprocessAdbRunner
+from redmi_ai.cli import _start_ui_server_with_fallback, main
 
 _ROOT = Path(__file__).resolve().parent.parent
 
@@ -57,6 +61,33 @@ class TestCliUiAndAlias(unittest.TestCase):
         self.assertIn("saludmovil*", include)
         pkg_data = data["tool"]["setuptools"]["package-data"]
         self.assertIn("redmi_ai.web", pkg_data)
+
+    def test_start_ui_server_skips_occupied_port_automatically(self) -> None:
+        async def scenario() -> None:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.bind(("127.0.0.1", 0))
+            sock.listen(1)
+            busy_port = sock.getsockname()[1]
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    srv = await _start_ui_server_with_fallback(
+                        runner=SubprocessAdbRunner(),
+                        host="127.0.0.1",
+                        requested_port=None,
+                        logs_dir=Path(tmp),
+                        include_sensitive=False,
+                        telemetry_interval=4.0,
+                        candidate_ports=(busy_port, 0),
+                    )
+                    try:
+                        self.assertNotEqual(srv.port, busy_port)
+                        self.assertGreater(srv.port, 0)
+                    finally:
+                        await srv.stop()
+            finally:
+                sock.close()
+
+        asyncio.run(scenario())
 
 
 if __name__ == "__main__":
