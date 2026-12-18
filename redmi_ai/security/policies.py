@@ -60,6 +60,58 @@ def evaluate_package_action(package: str, action: str) -> PolicyDecision:
             ),
         )
 
+    if normalized_action == "uninstall_user":
+        if package in PROTECTED_PACKAGES:
+            return PolicyDecision(
+                allowed=False,
+                risk_level="Crítico",
+                reason=(
+                    f"El paquete '{package}' es crítico del sistema Android/HyperOS "
+                    "y no puede desinstalarse."
+                ),
+            )
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Medio",
+            reason=(
+                f"Desinstalar la aplicación de usuario '{package}' elimina sus datos "
+                "(requiere reinstalar el APK si deseas recuperarla)."
+            ),
+        )
+
+    if normalized_action == "uninstall_system_user0":
+        if package in PROTECTED_PACKAGES:
+            return PolicyDecision(
+                allowed=False,
+                risk_level="Crítico",
+                reason=(
+                    f"El paquete '{package}' es crítico del sistema Android/HyperOS "
+                    "y está bloqueado contra desinstalación."
+                ),
+            )
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Alto",
+            reason=(
+                f"Desinstalar el paquete de sistema no crítico '{package}' solo para el usuario 0 "
+                "es reversible mediante 'cmd package install-existing', pero puede afectar funciones integradas."
+            ),
+        )
+
+    if normalized_action == "install_existing":
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Bajo",
+            reason=f"Restaurar '{package}' para el usuario 0 es una acción de recuperación segura.",
+        )
+
+    if normalized_action == "grant_permission":
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Bajo",
+            reason=f"Otorgar permiso a '{package}' es una acción de recuperación reversible.",
+        )
+
     if normalized_action == "enable":
         return PolicyDecision(
             allowed=True,
