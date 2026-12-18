@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from redmi_ai.android.adb import AdbResult, AdbRunner
+from redmi_ai.android.adb import AdbError, AdbResult, AdbRunner, run_optional_shell
 from redmi_ai.android.packages import (
-    _PACKAGE_NAME_RE,
     _command_failure_reason,
+    _is_valid_app_package,
     _validate_package_name,
     inspect_package,
 )
@@ -92,9 +92,16 @@ def _parse_overlay_packages(stdout: str) -> list[str]:
             continue
         if line.startswith("package:"):
             line = line[len("package:") :].strip()
-        elif ": " in line:
-            line = line.rsplit(": ", 1)[-1].strip()
-        if _PACKAGE_NAME_RE.fullmatch(line) and line not in seen:
+        if ": " in line:
+            parts = [part.strip() for part in line.split(": ") if part.strip()]
+            matched = next(
+                (part for part in reversed(parts) if _is_valid_app_package(part)),
+                None,
+            )
+            if matched is None:
+                continue
+            line = matched
+        if _is_valid_app_package(line) and line not in seen:
             seen.add(line)
             packages.append(line)
     return packages
@@ -131,29 +138,45 @@ def inspect_permissions(
 
     unavailable: list[str] = []
 
-    overlay_res = runner.shell(
-        "appops query-op SYSTEM_ALERT_WINDOW allow", serial=serial
+    overlay_res, overlay_adb_err = run_optional_shell(
+        runner, "appops query-op SYSTEM_ALERT_WINDOW allow", serial
     )
-    overlay_err = _check_appops_failure(overlay_res)
+    overlay_err = (
+        overlay_adb_err
+        if overlay_adb_err is not None
+        else _check_appops_failure(overlay_res)  # type: ignore[arg-type]
+    )
     if overlay_err is not None:
         overlay_packages: list[str] = []
         unavailable.append(f"appops SYSTEM_ALERT_WINDOW: {overlay_err}")
     else:
+        assert overlay_res is not None
         overlay_packages = _parse_overlay_packages(overlay_res.stdout)
 
-    acc_res = runner.shell(
-        "settings get secure enabled_accessibility_services", serial=serial
+    acc_res, acc_adb_err = run_optional_shell(
+        runner, "settings get secure enabled_accessibility_services", serial
     )
-    acc_err = _command_failure_reason(acc_res)
+    acc_err = (
+        acc_adb_err
+        if acc_adb_err is not None
+        else _command_failure_reason(acc_res)  # type: ignore[arg-type]
+    )
     if acc_err is not None:
         accessibility_services: list[str] = []
         unavailable.append(f"settings enabled_accessibility_services: {acc_err}")
     else:
+        assert acc_res is not None
         accessibility_services = _parse_accessibility_services(acc_res.stdout)
 
     sensitive_grants: dict[str, list[str]] = {}
     for pkg in validated_packages:
-        info = inspect_package(runner, serial, pkg)
+        try:
+            info = inspect_package(runner, serial, pkg)
+        except AdbError as exc:
+            if exc.code != "command_failed":
+                raise
+            unavailable.append(f"dumpsys package {pkg}: {exc.message or exc}")
+            continue
         pkg_unavailable = info.get("unavailable")
         if pkg_unavailable:
             unavailable.append(f"dumpsys package {pkg}: {pkg_unavailable}")

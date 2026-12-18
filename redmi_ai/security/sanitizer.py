@@ -7,12 +7,12 @@ import re
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _IMEI_RE = re.compile(r"(?<!\d)\d{15}(?!\d)")
-_INTL_PHONE_RE = re.compile(r"(?<!\w)\+\d[\d\s()-]{6,18}\d(?!\w)")
+_INTL_PHONE_RE = re.compile(r"(?<!\w)\+\d[\d \t()-]{6,18}\d(?!\w)")
 _SEP_PHONE_RE = re.compile(
-    r"(?<![\w.])(?:\(\d{2,4}\)\s*|\d{2,4}[\s-])\d{3,4}[\s-]\d{3,4}(?![\w.])"
+    r"(?<![\w.])(?:\(\d{2,4}\)[ \t]*|\d{2,4}[ \t-])\d{3,4}[ \t-]\d{3,4}(?![\w.])"
 )
 _LABELED_PHONE_RE = re.compile(
-    r"\b((?:tel(?:[eé]fono)?|phone|m[oó]vil|cel(?:ular)?|tlf|whatsapp|contacto?)\s*[:=#-]?\s*)\d{9,12}\b",
+    r"\b((?:tel(?:[eé]fono)?|phone|m[oó]vil|cel(?:ular)?|tlf|whatsapp|contacto?)[ \t]*[:=#-]?[ \t]*)\d{9,12}\b",
     re.IGNORECASE,
 )
 

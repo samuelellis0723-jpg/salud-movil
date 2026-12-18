@@ -16,8 +16,13 @@ from redmi_ai.android.device import DeviceInfo, collect_device_info
 class _FakeAdbRunner:
     """In-memory mock AdbRunner for testing device info collection."""
 
-    def __init__(self, responses: dict[str, AdbResult]) -> None:
-        self.responses = responses
+    def __init__(
+        self,
+        responses: dict[str, AdbResult] | None = None,
+        raise_on_shell_command: dict[str, AdbError] | None = None,
+    ) -> None:
+        self.responses = responses if responses is not None else {}
+        self.raise_on_shell_command = raise_on_shell_command or {}
         self.calls: list[tuple[str, str | None]] = []
 
     def run(self, args: list[str], timeout: float = 15.0) -> AdbResult:
@@ -27,6 +32,8 @@ class _FakeAdbRunner:
         self, command: str, serial: str | None = None, timeout: float = 15.0
     ) -> AdbResult:
         self.calls.append((command, serial))
+        if command in self.raise_on_shell_command:
+            raise self.raise_on_shell_command[command]
         return self.responses.get(
             command, AdbResult(returncode=0, stdout="", stderr="")
         )
@@ -295,6 +302,51 @@ class TestDeviceRecognition(unittest.TestCase):
         self.assertIn("Can't find service:", info.unavailable["dumpsys_notification"])
         self.assertTrue(info.adb_capabilities["dumpsys_package"])
         self.assertNotIn("dumpsys_package", info.unavailable)
+
+    def test_collect_device_info_degrades_on_command_failed_and_propagates_transport_errors(
+        self,
+    ) -> None:
+        timeout_err = AdbError(
+            code="command_failed",
+            message="El comando ADB excedió el tiempo límite de 15.0s.",
+            hint="Verifica el cable USB.",
+        )
+        runner = _FakeAdbRunner(
+            responses={
+                "getprop ro.product.manufacturer": AdbResult(0, "Xiaomi\n", ""),
+                "getprop ro.product.model": AdbResult(0, "23100RN82L\n", ""),
+                "dumpsys battery": AdbResult(0, "  level: 75\n  status: 3\n", ""),
+            },
+            raise_on_shell_command={
+                "getprop ro.hardware": timeout_err,
+                "cat /proc/meminfo": timeout_err,
+                "dumpsys notification": timeout_err,
+            },
+        )
+        info = collect_device_info(runner, serial="SER4")
+        self.assertEqual(info.manufacturer, "Xiaomi")
+        self.assertEqual(info.model, "23100RN82L")
+        self.assertEqual(info.battery_level, 75)
+        self.assertIsNone(info.ram_total_mb)
+        self.assertFalse(info.adb_capabilities["dumpsys_notification"])
+        self.assertIn("ro.hardware", info.unavailable["properties"])
+        self.assertIn("tiempo límite", info.unavailable["meminfo"])
+        self.assertIn("tiempo límite", info.unavailable["dumpsys_notification"])
+
+        for fatal_code in ("device_unauthorized", "no_device"):
+            with self.subTest(fatal_code=fatal_code):
+                fatal_runner = _FakeAdbRunner(
+                    raise_on_shell_command={
+                        "cat /proc/meminfo": AdbError(
+                            code=fatal_code,
+                            message="Error de transporte",
+                            hint="Reconecta.",
+                        )
+                    }
+                )
+                with self.assertRaises(AdbError) as ctx:
+                    collect_device_info(fatal_runner, serial="SER4")
+                self.assertEqual(ctx.exception.code, fatal_code)
 
 
 if __name__ == "__main__":

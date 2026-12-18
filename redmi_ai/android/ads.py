@@ -10,14 +10,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
-from redmi_ai.android.adb import AdbResult, AdbRunner
+from redmi_ai.android.adb import AdbResult, AdbRunner, run_optional_shell
 from redmi_ai.android.packages import (
     _FAILURE_MARKERS,
-    _PACKAGE_NAME_RE,
     _STDOUT_FAILURE_PREFIXES,
     KNOWN_AD_PACKAGES,
     PackageRecord,
     _command_failure_reason,
+    _is_valid_app_package,
 )
 from redmi_ai.android.permissions import PermissionAudit
 from redmi_ai.security.policies import PROTECTED_PACKAGES
@@ -102,10 +102,6 @@ class AdInvestigationReport:
     unavailable: list[str] = field(default_factory=list)
 
 
-def _is_valid_app_package(pkg: str) -> bool:
-    return bool(_PACKAGE_NAME_RE.fullmatch(pkg)) and (pkg == "android" or "." in pkg)
-
-
 def _safe_command_error(
     result: AdbResult, include_sensitive: bool = False
 ) -> str | None:
@@ -125,10 +121,14 @@ def _safe_command_error(
     if stderr:
         return sanitize_text(stderr, include_sensitive=include_sensitive)
 
-    for raw_line in result.stdout.splitlines()[:3]:
-        line = raw_line.strip()
-        if not line:
-            continue
+    skip_prefixes = ("notificationrecord(", "extras=", *_NOTIF_TEXT_PREFIXES)
+    candidate_lines = [
+        raw_line.strip()
+        for raw_line in result.stdout.splitlines()
+        if raw_line.strip()
+        and not raw_line.strip().lower().startswith(skip_prefixes)
+    ]
+    for line in candidate_lines[:3]:
         lowered = line.lower()
         if lowered.startswith(_STDOUT_FAILURE_PREFIXES) or any(
             marker in lowered for marker in _FAILURE_MARKERS
@@ -156,6 +156,7 @@ def _parse_notification_packages(stdout: str) -> dict[str, int]:
     ignored_indent = -1
     in_extras = False
     extras_indent = -1
+    extras_is_bundle = False
 
     for raw_line in stdout.splitlines():
         stripped = raw_line.strip()
@@ -170,6 +171,21 @@ def _parse_notification_packages(stdout: str) -> dict[str, int]:
                 in_list = True
                 list_indent = indent
             continue
+        if in_extras:
+            if (indent == extras_indent and stripped in {"}", "}]"}) or (
+                extras_is_bundle
+                and indent <= extras_indent
+                and stripped.endswith("}]")
+            ):
+                in_extras = False
+                extras_is_bundle = False
+            continue
+        if lowered.startswith(("extras={", "extras=bundle[{")):
+            if not stripped.endswith(("}", "}]")):
+                in_extras = True
+                extras_indent = indent
+                extras_is_bundle = lowered.startswith("extras=bundle[{")
+            continue
         if require_list_section and indent <= list_indent:
             break
 
@@ -178,20 +194,10 @@ def _parse_notification_packages(stdout: str) -> dict[str, int]:
                 in_ignored_section = False
             else:
                 continue
-        if in_extras:
-            if indent <= extras_indent:
-                in_extras = False
-            else:
-                continue
 
         if lowered.startswith(_NON_ACTIVE_NOTIF_SECTIONS):
             in_ignored_section = True
             ignored_indent = indent
-            continue
-        if lowered.startswith(("extras={", "extras=bundle[{")):
-            if not stripped.endswith("}"):
-                in_extras = True
-                extras_indent = indent
             continue
         if lowered.startswith(_NOTIF_TEXT_PREFIXES):
             continue
@@ -215,19 +221,35 @@ def _collect_notification_packages(
     include_sensitive: bool,
 ) -> dict[str, int]:
     """Query active notification counts, falling back if `--noredact` is unsupported."""
-    primary_res = runner.shell("dumpsys notification --noredact", serial=serial)
-    primary_err = _safe_command_error(primary_res, include_sensitive=include_sensitive)
-
-    if primary_err is None and primary_res.stdout.strip():
-        return _parse_notification_packages(primary_res.stdout)
-
-    fallback_res = runner.shell("dumpsys notification", serial=serial)
-    fallback_err = _safe_command_error(
-        fallback_res, include_sensitive=include_sensitive
+    primary_res, primary_adb_err = run_optional_shell(
+        runner, "dumpsys notification --noredact", serial
     )
+    if primary_adb_err is not None:
+        primary_err: str | None = sanitize_text(
+            primary_adb_err, include_sensitive=include_sensitive
+        )
+    else:
+        assert primary_res is not None
+        primary_err = _safe_command_error(
+            primary_res, include_sensitive=include_sensitive
+        )
+        if primary_err is None and primary_res.stdout.strip():
+            return _parse_notification_packages(primary_res.stdout)
 
-    if fallback_err is None and fallback_res.stdout.strip():
-        return _parse_notification_packages(fallback_res.stdout)
+    fallback_res, fallback_adb_err = run_optional_shell(
+        runner, "dumpsys notification", serial
+    )
+    if fallback_adb_err is not None:
+        fallback_err: str | None = sanitize_text(
+            fallback_adb_err, include_sensitive=include_sensitive
+        )
+    else:
+        assert fallback_res is not None
+        fallback_err = _safe_command_error(
+            fallback_res, include_sensitive=include_sensitive
+        )
+        if fallback_err is None and fallback_res.stdout.strip():
+            return _parse_notification_packages(fallback_res.stdout)
 
     if fallback_err is not None:
         unavailable.append(f"dumpsys notification: {fallback_err}")
@@ -253,7 +275,17 @@ def _collect_system_ad_settings(
     settings: dict[str, str] = {}
     for namespace, key in _SYSTEM_AD_SETTINGS:
         setting_id = f"{namespace}.{key}"
-        res = runner.shell(f"settings get {namespace} {key}", serial=serial)
+        res, adb_err = run_optional_shell(
+            runner, f"settings get {namespace} {key}", serial
+        )
+        if adb_err is not None:
+            settings[setting_id] = "unavailable"
+            unavailable.append(
+                f"settings get {namespace} {key}: "
+                f"{sanitize_text(adb_err, include_sensitive=include_sensitive)}"
+            )
+            continue
+        assert res is not None
         err = _safe_command_error(res, include_sensitive=include_sensitive)
         if err is not None:
             settings[setting_id] = "unavailable"
@@ -365,7 +397,7 @@ def _evaluate_candidate(
     personalized_active: bool,
     msa_active: bool,
     include_sensitive: bool,
-) -> tuple[int, int, AdFinding, bool] | None:
+) -> tuple[int, int, AdFinding, bool, bool] | None:
     is_protected = pkg in PROTECTED_PACKAGES
     is_known_ad = rec.known_ad_related if rec is not None else pkg in KNOWN_AD_PACKAGES
     is_enabled = rec.is_enabled if rec is not None else True
@@ -388,6 +420,8 @@ def _evaluate_candidate(
             else f"Paquete conocido de publicidad/telemetría habilitado ({pkg})."
         )
 
+    attached_personalized = False
+    attached_msa = False
     is_direct_xiaomi_ad = is_known_ad and is_enabled and pkg in _XIAOMI_DIRECT_AD_PACKAGES
     if is_direct_xiaomi_ad:
         if msa_active and pkg in {"com.miui.msa.global", "com.miui.systemAdSolution"}:
@@ -395,12 +429,14 @@ def _evaluate_candidate(
             evidence.append(
                 f"Ajuste del sistema activo: secure.msa_switch={system_ad_settings['secure.msa_switch']}."
             )
+            attached_msa = True
         if personalized_active:
             strong_signals.add("system_ad_setting")
             evidence.append(
                 "Ajuste del sistema activo: "
                 f"global.personalized_ad_enabled={system_ad_settings['global.personalized_ad_enabled']}."
             )
+            attached_personalized = True
 
     if pkg in overlay_set:
         (strong_signals if (not is_system or is_known_ad) else weak_signals).add(
@@ -464,7 +500,8 @@ def _evaluate_candidate(
         _CONFIDENCE_ORDER[confidence],
         -signal_count,
         finding,
-        is_direct_xiaomi_ad,
+        attached_personalized,
+        attached_msa,
     )
 
 
@@ -540,7 +577,8 @@ def investigate_ads(
             candidates.add(rec.name)
 
     scored_findings: list[tuple[int, int, AdFinding]] = []
-    direct_ad_finding_present = False
+    any_personalized_attached = False
+    any_msa_attached = False
 
     for pkg in sorted(candidates):
         evaluated = _evaluate_candidate(
@@ -557,17 +595,19 @@ def investigate_ads(
         )
         if evaluated is None:
             continue
-        rank, neg_signals, finding, is_direct_ad = evaluated
-        if is_direct_ad:
-            direct_ad_finding_present = True
+        rank, neg_signals, finding, attached_personalized, attached_msa = evaluated
+        any_personalized_attached = any_personalized_attached or attached_personalized
+        any_msa_attached = any_msa_attached or attached_msa
         scored_findings.append((rank, neg_signals, finding))
 
-    if (personalized_active or msa_active) and not direct_ad_finding_present:
+    missing_personalized = personalized_active and not any_personalized_attached
+    missing_msa = msa_active and not any_msa_attached
+    if missing_personalized or missing_msa:
         scored_findings.append(
             _build_system_setting_finding(
                 system_ad_settings,
-                personalized_active=personalized_active,
-                msa_active=msa_active,
+                personalized_active=missing_personalized,
+                msa_active=missing_msa,
                 include_sensitive=include_sensitive,
             )
         )
@@ -602,16 +642,28 @@ def _extract_component_from_output(
 def _sample_foreground_component(
     runner: AdbRunner, serial: str
 ) -> tuple[str, str] | None:
-    window_res = runner.shell("dumpsys window", serial=serial)
-    if _command_failure_reason(window_res) is None and window_res.stdout.strip():
+    window_res, window_adb_err = run_optional_shell(runner, "dumpsys window", serial)
+    if (
+        window_adb_err is None
+        and window_res is not None
+        and _command_failure_reason(window_res) is None
+        and window_res.stdout.strip()
+    ):
         component = _extract_component_from_output(
             window_res.stdout, _WINDOW_FOCUS_MARKERS
         )
         if component is not None:
             return component
 
-    act_res = runner.shell("dumpsys activity activities", serial=serial)
-    if _command_failure_reason(act_res) is None and act_res.stdout.strip():
+    act_res, act_adb_err = run_optional_shell(
+        runner, "dumpsys activity activities", serial
+    )
+    if (
+        act_adb_err is None
+        and act_res is not None
+        and _command_failure_reason(act_res) is None
+        and act_res.stdout.strip()
+    ):
         return _extract_component_from_output(
             act_res.stdout, _ACTIVITY_FOCUS_MARKERS
         )

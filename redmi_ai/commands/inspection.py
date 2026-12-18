@@ -11,7 +11,11 @@ from typing import Any
 from redmi_ai.android.adb import AdbRunner
 from redmi_ai.android.ads import AdInvestigationReport, investigate_ads
 from redmi_ai.android.device import DeviceInfo, collect_device_info
-from redmi_ai.android.packages import PackageRecord, list_packages
+from redmi_ai.android.packages import (
+    PACKAGE_FALLBACK_WARNINGS,
+    PackageRecord,
+    list_packages,
+)
 from redmi_ai.android.permissions import PermissionAudit, inspect_permissions
 from redmi_ai.android.processes import ProcessReport, inspect_processes
 from redmi_ai.android.storage import StorageReport, inspect_storage
@@ -77,6 +81,21 @@ def device_info_to_dict(
     )
 
 
+def extract_package_unavailable(packages: list[PackageRecord]) -> list[str]:
+    """Collect unique package-listing fallback warnings from PackageRecord.notes."""
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for pkg in packages:
+        notes = pkg.notes or ""
+        if not notes:
+            continue
+        for warning in PACKAGE_FALLBACK_WARNINGS:
+            if warning in notes and warning not in seen:
+                seen.add(warning)
+                warnings.append(warning)
+    return warnings
+
+
 def packages_to_dict(
     packages: list[PackageRecord],
     *,
@@ -91,6 +110,11 @@ def packages_to_dict(
         for pkg in packages
     ]
     known_ad_packages = [pkg for pkg in serialized if pkg.get("known_ad_related")]
+    unavailable = sanitize_payload(
+        extract_package_unavailable(packages),
+        include_sensitive=include_sensitive,
+        raw_serial=raw_serial,
+    )
     return {
         "total": len(serialized),
         "system_count": sum(1 for pkg in serialized if pkg.get("is_system")),
@@ -99,7 +123,7 @@ def packages_to_dict(
         "known_ad_count": len(known_ad_packages),
         "known_ad_packages": known_ad_packages,
         "packages": serialized,
-        "unavailable": [],
+        "unavailable": unavailable,
     }
 
 
@@ -538,11 +562,12 @@ def _render_ads_section(ads: dict[str, Any], lines: list[str]) -> None:
 def render_markdown_report(data: dict[str, object]) -> str:
     """Render a full inspection snapshot as a sanitized Spanish Markdown report."""
     include_sensitive = bool(data.get("include_sensitive", False))
+    raw_serial = "" if include_sensitive else str(data.get("serial") or "")
     safe_data = sanitize_payload(
-        dict(data), include_sensitive=include_sensitive
+        dict(data), include_sensitive=include_sensitive, raw_serial=raw_serial
     )
 
-    serial_raw = str(safe_data.get("serial", ""))
+    serial_raw = str(data.get("serial") or "")
     serial_display = (
         serial_raw
         if include_sensitive

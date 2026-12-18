@@ -68,6 +68,24 @@ KNOWN_AD_PACKAGES: dict[str, str] = {
 }
 
 
+_CLASSIFICATION_UNAVAILABLE_NOTE = (
+    "Clasificación sistema/usuario no disponible (fallback sin -s/-3)."
+)
+_DISABLED_UNAVAILABLE_NOTE = (
+    "Estado deshabilitado no verificable (pm list packages -d falló)."
+)
+PACKAGE_FALLBACK_WARNINGS: tuple[str, ...] = (
+    _CLASSIFICATION_UNAVAILABLE_NOTE,
+    _DISABLED_UNAVAILABLE_NOTE,
+)
+
+
+def _is_valid_app_package(pkg: str) -> bool:
+    return bool(_PACKAGE_NAME_RE.fullmatch(pkg)) and (
+        pkg == "android" or "." in pkg
+    )
+
+
 @dataclass(frozen=True)
 class PackageRecord:
     """Classified installed Android package entry."""
@@ -172,13 +190,9 @@ def list_packages(runner: AdbRunner, serial: str) -> list[PackageRecord]:
         if known_ad_related:
             note_parts.append(KNOWN_AD_PACKAGES[pkg])
         if not classification_known:
-            note_parts.append(
-                "Clasificación sistema/usuario no disponible (fallback sin -s/-3)."
-            )
+            note_parts.append(_CLASSIFICATION_UNAVAILABLE_NOTE)
         if disabled_failed:
-            note_parts.append(
-                "Estado deshabilitado no verificable (pm list packages -d falló)."
-            )
+            note_parts.append(_DISABLED_UNAVAILABLE_NOTE)
 
         records.append(
             PackageRecord(

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Callable
 
-from redmi_ai.android.adb import AdbResult, AdbRunner
+from redmi_ai.android.adb import AdbResult, AdbRunner, run_optional_shell
 from redmi_ai.android.packages import _command_failure_reason
 from redmi_ai.security.sanitizer import sanitize_path
 
@@ -175,6 +176,35 @@ def _storage_command_error(
     return None
 
 
+def _run_storage_probe(
+    runner: AdbRunner,
+    serial: str,
+    label: str,
+    command: str,
+    parser: Callable[[str, bool], tuple[list[dict[str, object]], list[str]]],
+    include_sensitive: bool,
+    unavailable: list[str],
+) -> list[dict[str, object]]:
+    res, adb_err = run_optional_shell(runner, command, serial)
+    if adb_err is not None:
+        unavailable.append(
+            f"{label}: {_sanitize_error_paths(adb_err, include_sensitive)}"
+        )
+        return []
+    assert res is not None
+    entries, inline_errors = parser(res.stdout, include_sensitive)
+    err_msg = _storage_command_error(
+        label,
+        res,
+        include_sensitive=include_sensitive,
+        inline_errors=inline_errors,
+        has_parsed_entries=bool(entries),
+    )
+    if err_msg is not None:
+        unavailable.append(err_msg)
+    return entries
+
+
 def inspect_storage(
     runner: AdbRunner,
     serial: str,
@@ -193,48 +223,34 @@ def inspect_storage(
 
     unavailable: list[str] = []
 
-    df_res = runner.shell("df -k /data /storage/emulated", serial=serial)
-    partitions, df_inline_errors = _parse_df_output(
-        df_res.stdout, include_sensitive=include_sensitive
-    )
-    df_msg = _storage_command_error(
+    partitions = _run_storage_probe(
+        runner,
+        serial,
         "df",
-        df_res,
-        include_sensitive=include_sensitive,
-        inline_errors=df_inline_errors,
-        has_parsed_entries=bool(partitions),
+        "df -k /data /storage/emulated",
+        _parse_df_output,
+        include_sensitive,
+        unavailable,
     )
-    if df_msg is not None:
-        unavailable.append(df_msg)
-
-    du_res = runner.shell("du -sk /sdcard/*", serial=serial)
-    top_directories, du_inline_errors = _parse_du_output(
-        du_res.stdout, include_sensitive=include_sensitive
-    )
-    du_msg = _storage_command_error(
+    top_directories = _run_storage_probe(
+        runner,
+        serial,
         "du",
-        du_res,
-        include_sensitive=include_sensitive,
-        inline_errors=du_inline_errors,
-        has_parsed_entries=bool(top_directories),
+        "du -sk /sdcard/*",
+        _parse_du_output,
+        include_sensitive,
+        unavailable,
     )
-    if du_msg is not None:
-        unavailable.append(du_msg)
-
-    find_cmd = f"find /sdcard -type f -size +{min_large_mb}M"
-    find_res = runner.shell(find_cmd, serial=serial)
-    large_files, find_inline_errors = _parse_find_output(
-        find_res.stdout, include_sensitive=include_sensitive
-    )
-    find_msg = _storage_command_error(
+    find_cmd = f"find -H /sdcard -type f -size +{min_large_mb}M"
+    large_files = _run_storage_probe(
+        runner,
+        serial,
         "find",
-        find_res,
-        include_sensitive=include_sensitive,
-        inline_errors=find_inline_errors,
-        has_parsed_entries=bool(large_files),
+        find_cmd,
+        _parse_find_output,
+        include_sensitive,
+        unavailable,
     )
-    if find_msg is not None:
-        unavailable.append(find_msg)
 
     return StorageReport(
         partitions=partitions,

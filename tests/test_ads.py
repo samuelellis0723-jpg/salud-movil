@@ -8,7 +8,7 @@ from redmi_ai.android import (
     investigate_ads,
     watch_ad_activity,
 )
-from redmi_ai.android.adb import AdbDevice, AdbResult
+from redmi_ai.android.adb import AdbDevice, AdbError, AdbResult
 from redmi_ai.android.ads import (
     AdFinding as AdsAdFinding,
     AdInvestigationReport as AdsAdInvestigationReport,
@@ -22,8 +22,13 @@ from redmi_ai.android.permissions import PermissionAudit
 class _SequenceFakeAdbRunner:
     """In-memory mock AdbRunner supporting static or sequential command responses."""
 
-    def __init__(self, responses: dict[str, AdbResult | list[AdbResult]]) -> None:
-        self.responses = responses
+    def __init__(
+        self,
+        responses: dict[str, AdbResult | list[AdbResult]] | None = None,
+        raise_on_shell_command: dict[str, AdbError] | None = None,
+    ) -> None:
+        self.responses = responses if responses is not None else {}
+        self.raise_on_shell_command = raise_on_shell_command or {}
         self.calls: list[tuple[str, str | None]] = []
         self._indices: dict[str, int] = {}
 
@@ -34,6 +39,8 @@ class _SequenceFakeAdbRunner:
         self, command: str, serial: str | None = None, timeout: float = 15.0
     ) -> AdbResult:
         self.calls.append((command, serial))
+        if command in self.raise_on_shell_command:
+            raise self.raise_on_shell_command[command]
         entry = self.responses.get(command)
         if entry is None:
             return AdbResult(returncode=0, stdout="", stderr="")
@@ -466,6 +473,240 @@ class TestInvestigateAds(unittest.TestCase):
         self.assertEqual(report.findings[0].confidence, "Media")
         _assert_finding_complete(self, report.findings[0])
 
+    def test_parse_notification_handles_inline_bundle_and_unindented_extras_lines(
+        self,
+    ) -> None:
+        dumpsys_notif = "\n".join(
+            [
+                "Current Notification Manager state:",
+                "  Notification List:",
+                "    NotificationRecord(0x1111: pkg=com.real.one user=UserHandle{0} id=1):",
+                "      extras=Bundle[{android.title=Hi, pkg=com.spoofed.inline}]",
+                "    NotificationRecord(0x2222: pkg=com.real.two user=UserHandle{0} id=2):",
+                "      extras={",
+                "        android.title=String (Multi)",
+                "        android.text=String (Line1",
+                "NotificationRecord(0x9999: pkg=com.spoofed.multiline user=UserHandle{0} id=9)",
+                "pkg=com.spoofed.bare)",
+                "      }",
+                "    NotificationRecord(0x3333: pkg=com.real.three user=UserHandle{0} id=3):",
+                "      extras=Bundle[{",
+                "        android.text=String (Body",
+                "NotificationRecord(0x8888: pkg=com.spoofed.bundleml user=UserHandle{0} id=8)",
+                "      }]",
+                "    NotificationRecord(0x4444: pkg=com.real.four user=UserHandle{0} id=4):",
+                "      extras=Bundle[{android.title=Wrap, android.text=Line1",
+                "NotificationRecord(0x7777: pkg=com.spoofed.wrap user=UserHandle{0} id=7)",
+                "Line2}]",
+                "    NotificationRecord(0x5555: pkg=com.real.five user=UserHandle{0} id=5):",
+            ]
+        )
+        runner = _SequenceFakeAdbRunner(
+            responses={
+                "dumpsys notification --noredact": AdbResult(0, dumpsys_notif, ""),
+                "settings get global personalized_ad_enabled": AdbResult(0, "0\n", ""),
+                "settings get secure msa_switch": AdbResult(0, "0\n", ""),
+            }
+        )
+        report = investigate_ads(
+            runner,
+            "SERIAL12345678",
+            packages=[],
+            permissions=PermissionAudit(),
+        )
+        self.assertEqual(
+            report.active_notification_packages,
+            {
+                "com.real.five": 1,
+                "com.real.four": 1,
+                "com.real.one": 1,
+                "com.real.three": 1,
+                "com.real.two": 1,
+            },
+        )
+        for spoofed in (
+            "com.spoofed.inline",
+            "com.spoofed.multiline",
+            "com.spoofed.bare",
+            "com.spoofed.bundleml",
+            "com.spoofed.wrap",
+        ):
+            self.assertNotIn(spoofed, report.active_notification_packages)
+
+    def test_notification_error_skips_body_prefixes_and_blank_lines(self) -> None:
+        runner = _SequenceFakeAdbRunner(
+            responses={
+                "dumpsys notification --noredact": AdbResult(
+                    returncode=1,
+                    stdout="\n".join(
+                        [
+                            "",
+                            "",
+                            "NotificationRecord(0x1: pkg=com.bank.app tag=Permission denied 123456)",
+                            "  extras=Bundle[{android.text=Permission denied 123456}]",
+                            "  android.title=Permission denied 123456",
+                            "  android.text=Permission denied secret 987654",
+                            "  Permission Denial: can't dump notification service",
+                        ]
+                    ),
+                    stderr="",
+                ),
+                "dumpsys notification": AdbResult(
+                    returncode=1,
+                    stdout="\n".join(
+                        [
+                            "",
+                            "",
+                            "android.text=Permission denied secret 555666",
+                            "SecurityException: cannot access notification manager",
+                        ]
+                    ),
+                    stderr="",
+                ),
+                "settings get global personalized_ad_enabled": AdbResult(0, "0\n", ""),
+                "settings get secure msa_switch": AdbResult(0, "0\n", ""),
+            }
+        )
+        report = investigate_ads(
+            runner,
+            "SERIAL12345678",
+            packages=[],
+            permissions=PermissionAudit(),
+            include_sensitive=True,
+        )
+        self.assertEqual(len(report.unavailable), 1)
+        self.assertIn("SecurityException", report.unavailable[0])
+        blob = _report_text_blob(report)
+        self.assertNotIn("123456", blob)
+        self.assertNotIn("987654", blob)
+        self.assertNotIn("555666", blob)
+
+    def test_msa_switch_represented_when_msa_disabled_and_other_direct_ad_enabled(
+        self,
+    ) -> None:
+        packages = [
+            PackageRecord(
+                name="com.miui.msa.global",
+                is_system=True,
+                is_enabled=False,
+                category="known_ad_related",
+                known_ad_related=True,
+            ),
+            PackageRecord(
+                name="com.xiaomi.mipicks",
+                is_system=True,
+                is_enabled=True,
+                category="known_ad_related",
+                known_ad_related=True,
+            ),
+        ]
+        # Case 1: secure.msa_switch=1, personalized_ad_enabled=0
+        runner1 = _SequenceFakeAdbRunner(
+            responses={
+                "dumpsys notification --noredact": AdbResult(0, "", ""),
+                "settings get global personalized_ad_enabled": AdbResult(0, "0\n", ""),
+                "settings get secure msa_switch": AdbResult(0, "1\n", ""),
+            }
+        )
+        report1 = investigate_ads(
+            runner1, "SERIAL12345678", packages=packages, permissions=PermissionAudit()
+        )
+        by_pkg1 = {f.package: f for f in report1.findings}
+        self.assertIn("com.xiaomi.mipicks", by_pkg1)
+        self.assertIn("system", by_pkg1)
+        self.assertIn("secure.msa_switch=1", "\n".join(by_pkg1["system"].evidence))
+        _assert_finding_complete(self, by_pkg1["system"])
+
+        # Case 2: both secure.msa_switch=1 and personalized_ad_enabled=1
+        runner2 = _SequenceFakeAdbRunner(
+            responses={
+                "dumpsys notification --noredact": AdbResult(0, "", ""),
+                "settings get global personalized_ad_enabled": AdbResult(0, "1\n", ""),
+                "settings get secure msa_switch": AdbResult(0, "1\n", ""),
+            }
+        )
+        report2 = investigate_ads(
+            runner2, "SERIAL12345678", packages=packages, permissions=PermissionAudit()
+        )
+        by_pkg2 = {f.package: f for f in report2.findings}
+        self.assertIn("com.xiaomi.mipicks", by_pkg2)
+        self.assertIn(
+            "global.personalized_ad_enabled=1",
+            "\n".join(by_pkg2["com.xiaomi.mipicks"].evidence),
+        )
+        self.assertIn("system", by_pkg2)
+        self.assertIn("secure.msa_switch=1", "\n".join(by_pkg2["system"].evidence))
+        self.assertNotIn(
+            "global.personalized_ad_enabled=1",
+            "\n".join(by_pkg2["system"].evidence),
+        )
+
+    def test_investigate_ads_degrades_on_command_failed_and_propagates_fatal(
+        self,
+    ) -> None:
+        timeout_err = AdbError("command_failed", "Timeout ADB", "Reintentar")
+        runner = _SequenceFakeAdbRunner(
+            responses={
+                "dumpsys notification": AdbResult(
+                    0,
+                    "NotificationRecord(0x1: pkg=com.suspicious.adapp user=UserHandle{0} id=1)\n",
+                    "",
+                ),
+                "settings get global personalized_ad_enabled": AdbResult(0, "1\n", ""),
+            },
+            raise_on_shell_command={
+                "dumpsys notification --noredact": timeout_err,
+                "settings get secure msa_switch": timeout_err,
+            },
+        )
+        report = investigate_ads(
+            runner,
+            "SERIAL12345678",
+            packages=[],
+            permissions=PermissionAudit(),
+        )
+        self.assertEqual(
+            report.active_notification_packages, {"com.suspicious.adapp": 1}
+        )
+        self.assertEqual(report.system_ad_settings["secure.msa_switch"], "unavailable")
+        self.assertEqual(len(report.unavailable), 1)
+        self.assertIn("Timeout ADB", report.unavailable[0])
+
+        # Both notification commands fail with timeout -> unavailable recorded
+        both_fail_runner = _SequenceFakeAdbRunner(
+            raise_on_shell_command={
+                "dumpsys notification --noredact": timeout_err,
+                "dumpsys notification": timeout_err,
+            }
+        )
+        both_fail = investigate_ads(
+            both_fail_runner,
+            "SERIAL12345678",
+            packages=[],
+            permissions=PermissionAudit(),
+        )
+        self.assertEqual(both_fail.active_notification_packages, {})
+        self.assertTrue(
+            any("Timeout ADB" in item for item in both_fail.unavailable)
+        )
+
+        # Fatal transport error propagates
+        fatal_runner = _SequenceFakeAdbRunner(
+            raise_on_shell_command={
+                "dumpsys notification --noredact": AdbError(
+                    "device_unauthorized", "No autorizado", "Aceptar RSA"
+                )
+            }
+        )
+        with self.assertRaises(AdbError) as ctx:
+            investigate_ads(
+                fatal_runner,
+                "SERIAL12345678",
+                packages=[],
+                permissions=PermissionAudit(),
+            )
+        self.assertEqual(ctx.exception.code, "device_unauthorized")
+
 
 class TestWatchAdActivity(unittest.TestCase):
     def test_watch_ad_activity_records_foreground_activity_transitions(self) -> None:
@@ -600,6 +841,56 @@ class TestWatchAdActivity(unittest.TestCase):
             monotonic_fn=fake_monotonic,
         )
         self.assertEqual(transitions, [])
+
+    def test_watch_ad_activity_degrades_on_command_failed_and_propagates_fatal(
+        self,
+    ) -> None:
+        clock = [0.0]
+
+        def fake_monotonic() -> float:
+            return clock[0]
+
+        def fake_sleep(dt: float) -> None:
+            clock[0] += dt
+
+        timeout_runner = _SequenceFakeAdbRunner(
+            responses={
+                "dumpsys activity activities": AdbResult(
+                    0,
+                    "    topResumedActivity=ActivityRecord{1 u0 com.ads.viewer/.Popup t1}\n",
+                    "",
+                )
+            },
+            raise_on_shell_command={
+                "dumpsys window": AdbError("command_failed", "Timeout window", "Retry")
+            },
+        )
+        transitions = watch_ad_activity(
+            timeout_runner,
+            "SERIAL12345678",
+            duration_seconds=1,
+            interval_seconds=1.0,
+            sleep_fn=fake_sleep,
+            monotonic_fn=fake_monotonic,
+        )
+        self.assertEqual(len(transitions), 1)
+        self.assertEqual(transitions[0]["package"], "com.ads.viewer")
+
+        fatal_runner = _SequenceFakeAdbRunner(
+            raise_on_shell_command={
+                "dumpsys window": AdbError("no_device", "Desconectado", "Conectar")
+            }
+        )
+        with self.assertRaises(AdbError) as ctx:
+            watch_ad_activity(
+                fatal_runner,
+                "SERIAL12345678",
+                duration_seconds=1,
+                interval_seconds=1.0,
+                sleep_fn=fake_sleep,
+                monotonic_fn=fake_monotonic,
+            )
+        self.assertEqual(ctx.exception.code, "no_device")
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ class _FullMockAdbRunner:
         devices: list[AdbDevice] | None = None,
         raise_on_resolve: AdbError | None = None,
         raise_on_shell: AdbError | None = None,
+        raise_on_shell_command: dict[str, AdbError] | None = None,
     ) -> None:
         self.responses = responses if responses is not None else _default_responses()
         self.serial = serial
@@ -36,6 +37,7 @@ class _FullMockAdbRunner:
         )
         self.raise_on_resolve = raise_on_resolve
         self.raise_on_shell = raise_on_shell
+        self.raise_on_shell_command = raise_on_shell_command or {}
         self.calls: list[tuple[str, str | None]] = []
         self.resolved_requests: list[str | None] = []
         self._indices: dict[str, int] = {}
@@ -49,6 +51,8 @@ class _FullMockAdbRunner:
         self.calls.append((command, serial))
         if self.raise_on_shell is not None:
             raise self.raise_on_shell
+        if command in self.raise_on_shell_command:
+            raise self.raise_on_shell_command[command]
         entry = self.responses.get(command)
         if entry is None:
             return AdbResult(returncode=0, stdout="", stderr="")
@@ -158,7 +162,7 @@ def _default_responses() -> dict[str, AdbResult | list[AdbResult]]:
             "4500000\t/sdcard/Download\n1200000\t/sdcard/DCIM\n320000\t/sdcard/Android\n",
             "",
         ),
-        "find /sdcard -type f -size +50M": AdbResult(
+        "find -H /sdcard -type f -size +50M": AdbResult(
             0,
             "\n".join(
                 [
@@ -513,10 +517,98 @@ class TestCliAndReports(unittest.TestCase):
         self.assertIn("unavailable", markdown.lower())
         self.assertIn("SecurityException", markdown)
 
+    def test_apps_and_inspection_surface_package_fallback_warnings_without_duplication(
+        self,
+    ) -> None:
+        responses = _default_responses()
+        responses["pm list packages -s"] = AdbResult(1, "", "Unknown option: -s")
+        responses["pm list packages -3"] = AdbResult(1, "", "Unknown option: -3")
+        responses["pm list packages -d"] = AdbResult(1, "", "Unknown option: -d")
+        responses["pm list packages"] = AdbResult(
+            0,
+            "\n".join(
+                [
+                    "package:com.miui.msa.global",
+                    "package:com.suspicious.adapp",
+                    "package:com.example.userapp",
+                ]
+            ),
+            "",
+        )
+        runner = _FullMockAdbRunner(responses=responses)
+
+        code_json, out_json, err_json = _run_cli(["apps", "--json"], runner=runner)
+        self.assertEqual(code_json, 0)
+        self.assertEqual(err_json, "")
+        payload = json.loads(out_json)
+        self.assertEqual(len(payload["unavailable"]), 2)
+        self.assertIn("fallback sin -s/-3", payload["unavailable"][0])
+        self.assertIn("pm list packages -d falló", payload["unavailable"][1])
+
+        code_txt, out_txt, err_txt = _run_cli(["apps"], runner=runner)
+        self.assertEqual(code_txt, 0)
+        self.assertEqual(err_txt, "")
+        self.assertIn("No disponible (unavailable):", out_txt)
+        self.assertIn("fallback sin -s/-3", out_txt)
+        self.assertIn("pm list packages -d falló", out_txt)
+
+        # Filtered view with 0 matching disabled packages still surfaces fallback warning
+        code_filt, out_filt, _ = _run_cli(
+            ["apps", "--filter", "disabled"], runner=runner
+        )
+        self.assertEqual(code_filt, 0)
+        self.assertIn("pm list packages -d falló", out_filt)
+
+        data = run_full_inspection(runner, "SERIAL12345678")
+        self.assertEqual(len(data["apps"]["unavailable"]), 2)
+        self.assertIn("apps: Clasificación sistema/usuario no disponible (fallback sin -s/-3).", data["unavailable"])
+        md = render_markdown_report(data)
+        self.assertIn("fallback sin -s/-3", md)
+
+    def test_run_full_inspection_degrades_on_probe_timeout_and_propagates_fatal(
+        self,
+    ) -> None:
+        timeout_err = AdbError(
+            "command_failed", "El comando ADB excedió el tiempo límite de 15.0s.", "Retry"
+        )
+        runner = _FullMockAdbRunner(
+            raise_on_shell_command={
+                "dumpsys battery": timeout_err,
+                "appops query-op SYSTEM_ALERT_WINDOW allow": timeout_err,
+                "find -H /sdcard -type f -size +50M": timeout_err,
+                "top -n 1 -b": timeout_err,
+                "dumpsys notification --noredact": timeout_err,
+                "dumpsys notification": timeout_err,
+            }
+        )
+        data = run_full_inspection(runner, "SERIAL12345678")
+        self.assertIn("battery", data["device"]["unavailable"])
+        self.assertTrue(data["permissions"]["unavailable"])
+        self.assertTrue(data["storage"]["unavailable"])
+        self.assertTrue(data["processes"]["unavailable"])
+        self.assertTrue(data["ads"]["unavailable"])
+        self.assertTrue(
+            any("tiempo límite" in entry for entry in data["unavailable"])
+        )
+
+        for fatal_code in ("device_unauthorized", "no_device"):
+            with self.subTest(fatal_code=fatal_code):
+                fatal_runner = _FullMockAdbRunner(
+                    raise_on_shell_command={
+                        "dumpsys meminfo": AdbError(fatal_code, "Fatal", "Hint")
+                    }
+                )
+                with self.assertRaises(AdbError) as ctx:
+                    run_full_inspection(fatal_runner, "SERIAL12345678")
+                self.assertEqual(ctx.exception.code, fatal_code)
+
     def test_render_markdown_report_sanitizes_direct_partial_dict_input(self) -> None:
         raw_data: dict[str, object] = {
             "serial": "FULLSERIAL998877",
-            "device": {"model": "23100RN82L"},
+            "device": {
+                "model": "23100RN82L",
+                "unavailable": {"battery": "Timeout en dispositivo FULLSERIAL998877"},
+            },
             "storage": {
                 "large_files": [
                     {"path": "/sdcard/DCIM/Camera/privado_123.jpg"}
@@ -527,7 +619,9 @@ class TestCliAndReports(unittest.TestCase):
                     {
                         "origin": "App",
                         "package": "com.example.ad",
-                        "evidence": ["Cuenta test@ejemplo.com IMEI 356938035643809"],
+                        "evidence": [
+                            "Cuenta test@ejemplo.com IMEI 356938035643809 serial FULLSERIAL998877"
+                        ],
                         "confidence": "Media",
                         "recommended_action": "Revisar",
                         "risks": "Bajo",
@@ -538,6 +632,8 @@ class TestCliAndReports(unittest.TestCase):
         markdown = render_markdown_report(raw_data)
         self.assertIn("***8877", markdown)
         self.assertNotIn("FULLSERIAL998877", markdown)
+        self.assertIn("Timeout en dispositivo ***8877", markdown)
+        self.assertIn("serial ***8877", markdown)
         self.assertIn("/sdcard/DCIM/Camera/<archivo-oculto>.jpg", markdown)
         self.assertNotIn("privado_123.jpg", markdown)
         self.assertNotIn("test@ejemplo.com", markdown)

@@ -78,7 +78,10 @@ def _build_action_spec(
     decision = evaluate_package_action(package, action)
 
     pkg_valid = _is_valid_package(package)
-    perm_valid = permission is None or _is_valid_permission(permission)
+    if action == "revoke_permission":
+        perm_valid = permission is not None and _is_valid_permission(permission)
+    else:
+        perm_valid = permission is None or _is_valid_permission(permission)
 
     if action == "revoke_permission" and decision.allowed and not perm_valid:
         decision = PolicyDecision(

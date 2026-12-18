@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from redmi_ai.android.adb import AdbRunner
+from redmi_ai.android.adb import AdbRunner, run_optional_shell
 from redmi_ai.android.packages import _command_failure_reason
 
-_MEMINFO_ROW_RE = re.compile(r"^([\d,]+)\s*(?:K|kB)\s*:\s*(.+)$")
+_MEMINFO_ROW_RE = re.compile(r"^([\d,]+)\s*(?:K|kB)\s*:\s*(.+)$", re.IGNORECASE)
 _MEMINFO_PROC_PID_RE = re.compile(
     r"^(.+?)\s*\(\s*pid\s+(\d+)(?:\s*/.*)?\)\s*$", re.IGNORECASE
 )
@@ -72,7 +72,7 @@ def _parse_meminfo_pss(stdout: str, limit: int) -> list[dict[str, object]]:
 
 
 def _tokenize_top_header(header_line: str) -> list[str]:
-    normalized = re.sub(r"S\[%CPU\]", "S %CPU", header_line, flags=re.IGNORECASE)
+    normalized = re.sub(r"\[([^\]]+)\]", r" \1 ", header_line)
     return [tok.upper() for tok in normalized.split()]
 
 
@@ -156,32 +156,40 @@ def inspect_processes(
     unavailable: list[str] = []
 
     top_memory: list[dict[str, object]] = []
-    mem_res = runner.shell("dumpsys meminfo", serial=serial)
-    mem_err = _command_failure_reason(mem_res)
-    if mem_err is not None:
-        unavailable.append(f"dumpsys meminfo: {mem_err}")
-    elif not mem_res.stdout.strip():
-        unavailable.append("dumpsys meminfo: salida vacía")
+    mem_res, mem_adb_err = run_optional_shell(runner, "dumpsys meminfo", serial)
+    if mem_adb_err is not None:
+        unavailable.append(f"dumpsys meminfo: {mem_adb_err}")
     else:
-        top_memory = _parse_meminfo_pss(mem_res.stdout, limit=limit)
-        if not top_memory:
-            unavailable.append(
-                "dumpsys meminfo: no se encontraron entradas en 'Total PSS by process'"
-            )
+        assert mem_res is not None
+        mem_err = _command_failure_reason(mem_res)
+        if mem_err is not None:
+            unavailable.append(f"dumpsys meminfo: {mem_err}")
+        elif not mem_res.stdout.strip():
+            unavailable.append("dumpsys meminfo: salida vacía")
+        else:
+            top_memory = _parse_meminfo_pss(mem_res.stdout, limit=limit)
+            if not top_memory:
+                unavailable.append(
+                    "dumpsys meminfo: no se encontraron entradas en 'Total PSS by process'"
+                )
 
     top_cpu: list[dict[str, object]] = []
-    top_res = runner.shell("top -n 1 -b", serial=serial)
-    top_err = _command_failure_reason(top_res)
-    if top_err is not None:
-        unavailable.append(f"top -n 1 -b: {top_err}")
-    elif not top_res.stdout.strip():
-        unavailable.append("top -n 1 -b: salida vacía")
+    top_res, top_adb_err = run_optional_shell(runner, "top -n 1 -b", serial)
+    if top_adb_err is not None:
+        unavailable.append(f"top -n 1 -b: {top_adb_err}")
     else:
-        top_cpu = _parse_top_output(top_res.stdout, limit=limit)
-        if not top_cpu:
-            unavailable.append(
-                "top -n 1 -b: no se pudieron interpretar filas de procesos"
-            )
+        assert top_res is not None
+        top_err = _command_failure_reason(top_res)
+        if top_err is not None:
+            unavailable.append(f"top -n 1 -b: {top_err}")
+        elif not top_res.stdout.strip():
+            unavailable.append("top -n 1 -b: salida vacía")
+        else:
+            top_cpu = _parse_top_output(top_res.stdout, limit=limit)
+            if not top_cpu:
+                unavailable.append(
+                    "top -n 1 -b: no se pudieron interpretar filas de procesos"
+                )
 
     return ProcessReport(
         top_memory=top_memory,

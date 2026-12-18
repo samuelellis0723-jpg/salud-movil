@@ -10,7 +10,12 @@ from unittest import mock
 
 from redmi_ai.android.adb import AdbDevice, AdbError, AdbResult
 from redmi_ai.cli import main
-from redmi_ai.commands.applications import disable_app, enable_app, revoke_permission
+from redmi_ai.commands.applications import (
+    disable_app,
+    enable_app,
+    revoke_permission,
+    run_cli_controlled_action,
+)
 from redmi_ai.security.audit import AuditLogger
 
 
@@ -212,6 +217,58 @@ class TestControlledApplications(unittest.TestCase):
                     self.assertEqual(res_perm["status"], "blocked_by_policy")
 
             self.assertEqual(runner.calls, [])
+
+    def test_revoke_permission_rejects_none_permission(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_dir = Path(tmpdir) / "logs"
+            audit = AuditLogger(log_dir)
+            runner = _ControlledMockAdbRunner()
+            stdout_buf = io.StringIO()
+
+            res_direct = revoke_permission(
+                runner,
+                "SERIAL12345678",
+                "com.example.app",
+                None,  # type: ignore[arg-type]
+                "Motivo",
+                audit,
+                stdin=_FakeTtyStringIO("SI\n"),
+                stdout=stdout_buf,
+            )
+            res_cli = run_cli_controlled_action(
+                runner,
+                None,
+                action="revoke_permission",
+                package="com.example.app",
+                permission=None,
+                reason="Motivo",
+                audit=audit,
+                stdin=_FakeTtyStringIO("SI\n"),
+                stdout=stdout_buf,
+            )
+            res_protected = run_cli_controlled_action(
+                runner,
+                None,
+                action="revoke_permission",
+                package="com.android.systemui",
+                permission=None,
+                reason="Motivo",
+                audit=audit,
+                stdin=_FakeTtyStringIO("SI\n"),
+                stdout=stdout_buf,
+            )
+
+            for res in (res_direct, res_cli, res_protected):
+                self.assertEqual(res["status"], "blocked_by_policy")
+                self.assertEqual(res["command"], "")
+                self.assertIsNone(res["rollback_command"])
+
+            self.assertEqual(runner.calls, [])
+            self.assertEqual(runner.resolved_requests, [])
+            self.assertEqual(stdout_buf.getvalue(), "")
+            entries = _read_audit_entries(log_dir)
+            self.assertEqual(len(entries), 3)
+            self.assertTrue(all(e["status"] == "blocked_by_policy" for e in entries))
 
     def test_actions_refuse_non_tty_execution_before_adb(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -936,6 +993,89 @@ class TestControlledApplications(unittest.TestCase):
             self.assertNotEqual(code3, 0)
             self.assertEqual(json.loads(out3)["status"], "cancelled")
             self.assertIn("Confirmación requerida", err3)
+
+    def test_cli_text_failed_post_write_verification_prints_rollback_and_audit_log_to_stderr(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            logs_dir = Path(tmpdir) / "logs"
+            # Case 1: pm disable-user exits 0, but post-write verification shows still enabled
+            runner = _ControlledMockAdbRunner(
+                responses={
+                    "dumpsys package com.miui.msa.global": AdbResult(
+                        0,
+                        _dumpsys_package_output("com.miui.msa.global", enabled_code=0),
+                        "",
+                    ),
+                    "pm disable-user --user 0 com.miui.msa.global": AdbResult(
+                        0, "", ""
+                    ),
+                }
+            )
+            code, out, err = _run_cli(
+                [
+                    "app",
+                    "disable",
+                    "com.miui.msa.global",
+                    "--logs-dir",
+                    str(logs_dir),
+                ],
+                runner=runner,
+                stdin_stream=_FakeTtyStringIO("SI\n"),
+            )
+            self.assertNotEqual(code, 0)
+            self.assertIn("Error al ejecutar acción controlada:", err)
+            self.assertIn("pm enable com.miui.msa.global", err)
+            self.assertIn(str(logs_dir / "operations.jsonl"), err)
+            self.assertNotIn("pm enable com.miui.msa.global", out.splitlines()[-1] if out else "")
+
+            # Case 2: permission revoke exits 0, post-write dumpsys raises AdbError
+            call_count = {"n": 0}
+
+            class _PostWriteErrorRunner(_ControlledMockAdbRunner):
+                def shell(
+                    self, command: str, serial: str | None = None, timeout: float = 15.0
+                ) -> AdbResult:
+                    if command == "dumpsys package com.suspicious.adapp":
+                        call_count["n"] += 1
+                        if call_count["n"] == 1:
+                            return AdbResult(
+                                0,
+                                _dumpsys_package_output(
+                                    "com.suspicious.adapp",
+                                    enabled_code=0,
+                                    granted_perms=("android.permission.CAMERA",),
+                                ),
+                                "",
+                            )
+                        raise AdbError("command_failed", "Timeout post-write", "Retry")
+                    return super().shell(command, serial=serial, timeout=timeout)
+
+            runner2 = _PostWriteErrorRunner(
+                responses={
+                    "pm revoke com.suspicious.adapp android.permission.CAMERA": AdbResult(
+                        0, "", ""
+                    ),
+                }
+            )
+            code2, _, err2 = _run_cli(
+                [
+                    "permission",
+                    "revoke",
+                    "com.suspicious.adapp",
+                    "android.permission.CAMERA",
+                    "--logs-dir",
+                    str(logs_dir),
+                ],
+                runner=runner2,
+                stdin_stream=_FakeTtyStringIO("SI\n"),
+            )
+            self.assertNotEqual(code2, 0)
+            self.assertIn("Error al ejecutar acción controlada:", err2)
+            self.assertIn(
+                "pm grant com.suspicious.adapp android.permission.CAMERA", err2
+            )
+            self.assertIn(str(logs_dir / "operations.jsonl"), err2)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ from redmi_ai.commands.applications import run_cli_controlled_action
 from redmi_ai.commands.inspection import (
     ads_to_dict,
     device_info_to_dict,
+    extract_package_unavailable,
     packages_to_dict,
     permissions_to_dict,
     processes_to_dict,
@@ -392,6 +393,12 @@ def _handle_apps(
     apps_data = packages_to_dict(
         filtered, include_sensitive=include_sensitive, raw_serial=serial
     )
+    if packages and not apps_data["unavailable"]:
+        apps_data["unavailable"] = sanitize_payload(
+            extract_package_unavailable(packages),
+            include_sensitive=include_sensitive,
+            raw_serial=serial,
+        )
     payload = {
         "command": "apps",
         "serial": sanitize_serial(serial, include_sensitive=include_sensitive),
@@ -413,6 +420,10 @@ def _handle_apps(
         state = "habilitado" if pkg["is_enabled"] else "deshabilitado"
         ad_tag = " [ADS/TELEMETRÍA]" if pkg["known_ad_related"] else ""
         print(f"- {pkg['name']} ({pkg['category']}, {state}){ad_tag}")
+    if payload["unavailable"]:
+        print("No disponible (unavailable):")
+        for item in payload["unavailable"]:
+            print(f"  * {item}")
     return 0
 
 
@@ -706,6 +717,13 @@ def _emit_controlled_action_result(
         f"Error al ejecutar acción controlada: {result.get('error') or result.get('message')}",
         file=sys.stderr,
     )
+    if result.get("rollback_command"):
+        print(
+            f"Comando de reversión (rollback): {result['rollback_command']}",
+            file=sys.stderr,
+        )
+    if result.get("audit_log"):
+        print(f"Auditoría: {result['audit_log']}", file=sys.stderr)
     return 1
 
 

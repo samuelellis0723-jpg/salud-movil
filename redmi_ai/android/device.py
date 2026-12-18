@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from redmi_ai.android.adb import AdbResult, AdbRunner
+from redmi_ai.android.adb import AdbResult, AdbRunner, run_optional_shell
 
 _GETPROP_KEYS = (
     "ro.product.manufacturer",
@@ -93,18 +93,31 @@ def _failure_reason(result: AdbResult) -> str | None:
     return None
 
 
+def _shell_probe(
+    runner: AdbRunner, command: str, serial: str
+) -> tuple[AdbResult | None, str | None]:
+    res, adb_err = run_optional_shell(runner, command, serial)
+    if adb_err is not None:
+        return None, adb_err
+    assert res is not None
+    reason = _failure_reason(res)
+    if reason is not None:
+        return None, reason
+    return res, None
+
+
 def _collect_properties(
     runner: AdbRunner, serial: str, unavailable: dict[str, str]
 ) -> dict[str, str]:
     props: dict[str, str] = {}
     failed_keys: list[str] = []
     for key in _GETPROP_KEYS:
-        res = runner.shell(f"getprop {key}", serial=serial)
-        reason = _failure_reason(res)
+        res, reason = _shell_probe(runner, f"getprop {key}", serial)
         if reason is not None:
             failed_keys.append(f"{key}: {reason}")
             props[key] = ""
         else:
+            assert res is not None
             props[key] = res.stdout.strip()
     if failed_keys:
         unavailable["properties"] = "; ".join(failed_keys)
@@ -176,8 +189,7 @@ def _probe_capabilities(
 ) -> dict[str, bool]:
     capabilities: dict[str, bool] = {}
     for cap_name, command in _CAPABILITY_PROBES:
-        res = runner.shell(command, serial=serial)
-        reason = _failure_reason(res)
+        _, reason = _shell_probe(runner, command, serial)
         if reason is not None:
             capabilities[cap_name] = False
             unavailable[cap_name] = reason
@@ -198,24 +210,24 @@ def collect_device_info(runner: AdbRunner, serial: str) -> DeviceInfo:
 
     ram_total_mb: int | None = None
     ram_available_mb: int | None = None
-    mem_res = runner.shell("cat /proc/meminfo", serial=serial)
-    mem_err = _failure_reason(mem_res)
+    mem_res, mem_err = _shell_probe(runner, "cat /proc/meminfo", serial)
     if mem_err is not None:
         unavailable["meminfo"] = mem_err
     else:
+        assert mem_res is not None
         ram_total_mb, ram_available_mb = _parse_meminfo(mem_res.stdout)
         if ram_total_mb is None:
             unavailable["meminfo"] = "No se encontró MemTotal en /proc/meminfo"
 
     battery_level: int | None = None
     battery_status: str | None = None
-    bat_res = runner.shell("dumpsys battery", serial=serial)
-    bat_err = _failure_reason(bat_res)
+    bat_res, bat_err = _shell_probe(runner, "dumpsys battery", serial)
     if bat_err is not None:
         unavailable["battery"] = bat_err
-    elif not bat_res.stdout.strip():
+    elif bat_res is not None and not bat_res.stdout.strip():
         unavailable["battery"] = "Salida vacía de dumpsys battery"
     else:
+        assert bat_res is not None
         battery_level, battery_status = _parse_battery(bat_res.stdout)
         if battery_level is None and battery_status is None:
             unavailable["battery"] = "No se pudieron interpretar campos de dumpsys battery"

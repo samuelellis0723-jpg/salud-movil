@@ -1,6 +1,6 @@
 import unittest
 
-from redmi_ai.android.adb import AdbDevice, AdbResult
+from redmi_ai.android.adb import AdbDevice, AdbError, AdbResult
 from redmi_ai.android.permissions import PermissionAudit, inspect_permissions
 from redmi_ai.android.processes import ProcessReport, inspect_processes
 from redmi_ai.android.storage import StorageReport, inspect_storage
@@ -9,8 +9,13 @@ from redmi_ai.android.storage import StorageReport, inspect_storage
 class _FakeAdbRunner:
     """In-memory mock AdbRunner for permissions, storage, and process tests."""
 
-    def __init__(self, responses: dict[str, AdbResult]) -> None:
-        self.responses = responses
+    def __init__(
+        self,
+        responses: dict[str, AdbResult] | None = None,
+        raise_on_shell_command: dict[str, AdbError] | None = None,
+    ) -> None:
+        self.responses = responses if responses is not None else {}
+        self.raise_on_shell_command = raise_on_shell_command or {}
         self.calls: list[tuple[str, str | None]] = []
 
     def run(self, args: list[str], timeout: float = 15.0) -> AdbResult:
@@ -20,6 +25,8 @@ class _FakeAdbRunner:
         self, command: str, serial: str | None = None, timeout: float = 15.0
     ) -> AdbResult:
         self.calls.append((command, serial))
+        if command in self.raise_on_shell_command:
+            raise self.raise_on_shell_command[command]
         return self.responses.get(
             command, AdbResult(returncode=0, stdout="", stderr="")
         )
@@ -188,6 +195,79 @@ class TestInspectPermissions(unittest.TestCase):
         self.assertEqual(audit.sensitive_grants, {})
         self.assertEqual(len(audit.unavailable), 3)
 
+    def test_inspect_permissions_parses_pkg_status_lines_and_ignores_bare_status_words(
+        self,
+    ) -> None:
+        runner = _FakeAdbRunner(
+            responses={
+                "appops query-op SYSTEM_ALERT_WINDOW allow": AdbResult(
+                    returncode=0,
+                    stdout="\n".join(
+                        [
+                            "com.example.overlay: allow",
+                            "package:com.example.prefixed: allow",
+                            "10234: com.example.uidprefixed",
+                            "android: allow",
+                            "allow",
+                            "nothing",
+                            "Error: unexpected status",
+                        ]
+                    ),
+                    stderr="",
+                ),
+                "settings get secure enabled_accessibility_services": AdbResult(
+                    0, "null\n", ""
+                ),
+            }
+        )
+        audit = inspect_permissions(runner, "SERIAL12345678")
+        self.assertEqual(
+            audit.overlay_packages,
+            [
+                "com.example.overlay",
+                "com.example.prefixed",
+                "com.example.uidprefixed",
+                "android",
+            ],
+        )
+        self.assertEqual(audit.unavailable, [])
+
+    def test_inspect_permissions_degrades_on_command_failed_and_propagates_fatal(
+        self,
+    ) -> None:
+        timeout_err = AdbError("command_failed", "Timeout appops", "Reintenta")
+        runner = _FakeAdbRunner(
+            responses={
+                "settings get secure enabled_accessibility_services": AdbResult(
+                    0, "com.example.helper/.Svc\n", ""
+                ),
+            },
+            raise_on_shell_command={
+                "appops query-op SYSTEM_ALERT_WINDOW allow": timeout_err,
+                "dumpsys package com.example.app": timeout_err,
+            },
+        )
+        audit = inspect_permissions(
+            runner, "SERIAL12345678", packages=["com.example.app"]
+        )
+        self.assertEqual(audit.overlay_packages, [])
+        self.assertEqual(audit.accessibility_services, ["com.example.helper/.Svc"])
+        self.assertEqual(len(audit.unavailable), 2)
+        self.assertIn("Timeout appops", audit.unavailable[0])
+
+        for fatal_code in ("device_unauthorized", "no_device"):
+            with self.subTest(fatal_code=fatal_code):
+                fatal_runner = _FakeAdbRunner(
+                    raise_on_shell_command={
+                        "appops query-op SYSTEM_ALERT_WINDOW allow": AdbError(
+                            fatal_code, "Fatal", "Hint"
+                        )
+                    }
+                )
+                with self.assertRaises(AdbError) as ctx:
+                    inspect_permissions(fatal_runner, "SERIAL12345678")
+                self.assertEqual(ctx.exception.code, fatal_code)
+
 
 class TestInspectStorage(unittest.TestCase):
     def test_inspect_storage_sanitizes_personal_large_files_by_default(self) -> None:
@@ -218,7 +298,7 @@ class TestInspectStorage(unittest.TestCase):
             responses={
                 "df -k /data /storage/emulated": AdbResult(0, df_output, ""),
                 "du -sk /sdcard/*": AdbResult(0, du_output, ""),
-                "find /sdcard -type f -size +50M": AdbResult(0, find_output, ""),
+                "find -H /sdcard -type f -size +50M": AdbResult(0, find_output, ""),
             }
         )
 
@@ -251,6 +331,10 @@ class TestInspectStorage(unittest.TestCase):
             ],
         )
         self.assertEqual(report.unavailable, [])
+        self.assertIn(
+            ("find -H /sdcard -type f -size +50M", "SERIAL12345678"),
+            runner.calls,
+        )
 
         # When include_sensitive=True, original filenames are preserved
         sensitive_report = inspect_storage(
@@ -280,7 +364,7 @@ class TestInspectStorage(unittest.TestCase):
                     stdout="512000\t/sdcard/Download\n",
                     stderr="du: /sdcard/Android/data: Permission denied",
                 ),
-                "find /sdcard -type f -size +100M": AdbResult(
+                "find -H /sdcard -type f -size +100M": AdbResult(
                     returncode=1,
                     stdout="",
                     stderr="find: /sdcard: Permission denied",
@@ -320,7 +404,7 @@ class TestInspectStorage(unittest.TestCase):
                     stdout="980000\t/sdcard/Download/secreto_personal.zip\n",
                     stderr="du: /sdcard/Android/data: Permission denied",
                 ),
-                "find /sdcard -type f -size +50M": AdbResult(
+                "find -H /sdcard -type f -size +50M": AdbResult(
                     returncode=1,
                     stdout="/sdcard/DCIM/Camera/vacaciones_juan_2026.mp4\n",
                     stderr=(
@@ -360,7 +444,7 @@ class TestInspectStorage(unittest.TestCase):
             responses={
                 "df -k /data /storage/emulated": AdbResult(0, "", ""),
                 "du -sk /sdcard/*": AdbResult(0, "", ""),
-                "find /sdcard -type f -size +50M": AdbResult(
+                "find -H /sdcard -type f -size +50M": AdbResult(
                     returncode=0,
                     stdout="\n".join(
                         [
@@ -382,6 +466,46 @@ class TestInspectStorage(unittest.TestCase):
                 {"path": "/sdcard/DCIM/Camera/<archivo-oculto>.mp4"},
             ],
         )
+
+    def test_inspect_storage_degrades_on_command_failed_with_sanitized_paths(
+        self,
+    ) -> None:
+        runner = _FakeAdbRunner(
+            responses={
+                "df -k /data /storage/emulated": AdbResult(
+                    0, "/dev/block/dm-52 1000 500 500 50% /data\n", ""
+                ),
+            },
+            raise_on_shell_command={
+                "du -sk /sdcard/*": AdbError(
+                    "command_failed", "Timeout en du", "Reintentar"
+                ),
+                "find -H /sdcard -type f -size +50M": AdbError(
+                    "command_failed",
+                    "Timeout leyendo /sdcard/Download/secreto_privado.pdf",
+                    "Reintentar",
+                ),
+            },
+        )
+        report = inspect_storage(runner, "SERIAL12345678", include_sensitive=False)
+        self.assertEqual(len(report.partitions), 1)
+        self.assertEqual(report.top_directories, [])
+        self.assertEqual(report.large_files, [])
+        self.assertEqual(len(report.unavailable), 2)
+        joined = "\n".join(report.unavailable)
+        self.assertNotIn("secreto_privado", joined)
+        self.assertIn("/sdcard/Download/<archivo-oculto>.pdf", joined)
+
+        fatal_runner = _FakeAdbRunner(
+            raise_on_shell_command={
+                "df -k /data /storage/emulated": AdbError(
+                    "device_unauthorized", "No autorizado", "Aceptar"
+                )
+            }
+        )
+        with self.assertRaises(AdbError) as ctx:
+            inspect_storage(fatal_runner, "SERIAL12345678")
+        self.assertEqual(ctx.exception.code, "device_unauthorized")
 
 
 class TestInspectProcesses(unittest.TestCase):
@@ -505,6 +629,59 @@ class TestInspectProcesses(unittest.TestCase):
         self.assertEqual(failed_report.top_memory, [])
         self.assertEqual(failed_report.top_cpu, [])
         self.assertEqual(len(failed_report.unavailable), 2)
+
+    def test_inspect_processes_supports_lowercase_kb_bracket_headers_and_command_failed(
+        self,
+    ) -> None:
+        meminfo_lower = "\n".join(
+            [
+                "Total PSS by process:",
+                "    120,000kb: com.example.lower (pid 3210)",
+                "     50,000k: com.example.shortk (pid 4321)",
+                "",
+            ]
+        )
+        top_bracketed = "\n".join(
+            [
+                "  PID USER         PR  NI VIRT  RES  SHR S[CPU%] [%MEM] TIME+ ARGS",
+                " 3210 u0_a10       20   0 1.0G 100M  50M R 16.5   4.2   0:10.00 com.example.lower",
+            ]
+        )
+        runner = _FakeAdbRunner(
+            responses={
+                "dumpsys meminfo": AdbResult(0, meminfo_lower, ""),
+                "top -n 1 -b": AdbResult(0, top_bracketed, ""),
+            }
+        )
+        report = inspect_processes(runner, "SERIAL12345678", limit=5)
+        self.assertEqual(len(report.top_memory), 2)
+        self.assertEqual(report.top_memory[0]["process"], "com.example.lower")
+        self.assertEqual(report.top_memory[1]["process"], "com.example.shortk")
+        self.assertEqual(len(report.top_cpu), 1)
+        self.assertEqual(report.top_cpu[0]["cpu_percent"], 16.5)
+        self.assertEqual(report.top_cpu[0]["mem_percent"], 4.2)
+        self.assertEqual(report.unavailable, [])
+
+        timeout_runner = _FakeAdbRunner(
+            responses={"top -n 1 -b": AdbResult(0, top_bracketed, "")},
+            raise_on_shell_command={
+                "dumpsys meminfo": AdbError("command_failed", "Timeout meminfo", "Retry")
+            },
+        )
+        degraded = inspect_processes(timeout_runner, "SERIAL12345678")
+        self.assertEqual(degraded.top_memory, [])
+        self.assertEqual(len(degraded.top_cpu), 1)
+        self.assertEqual(len(degraded.unavailable), 1)
+        self.assertIn("Timeout meminfo", degraded.unavailable[0])
+
+        fatal_runner = _FakeAdbRunner(
+            raise_on_shell_command={
+                "dumpsys meminfo": AdbError("no_device", "Sin dispositivo", "Conecta")
+            }
+        )
+        with self.assertRaises(AdbError) as ctx:
+            inspect_processes(fatal_runner, "SERIAL12345678")
+        self.assertEqual(ctx.exception.code, "no_device")
 
 
 if __name__ == "__main__":

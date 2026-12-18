@@ -71,6 +71,21 @@ class TestSanitizer(unittest.TestCase):
         # Preserve all content when include_sensitive=True
         self.assertEqual(sanitize_text(sample, include_sensitive=True), sample)
 
+    def test_sanitize_text_does_not_match_phones_across_line_breaks(self) -> None:
+        multiline = (
+            "prefix +34 612\n345 678\n"
+            "code (555)\n234-5678\n"
+            "build 555\r\n987-6543\n"
+            "contacto:\n612345678\n"
+            "valid_tab:\t+34\t612 345 678"
+        )
+        redacted = sanitize_text(multiline)
+        self.assertIn("+34 612\n345 678", redacted)
+        self.assertIn("(555)\n234-5678", redacted)
+        self.assertIn("555\r\n987-6543", redacted)
+        self.assertIn("contacto:\n612345678", redacted)
+        self.assertIn("valid_tab:\t[PHONE]", redacted)
+
     def test_sanitize_path_masks_personal_directories_and_storage_emulated(self) -> None:
         cases = [
             (

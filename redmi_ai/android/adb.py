@@ -63,6 +63,18 @@ def redact_serial(serial: str) -> str:
     return f"***{cleaned[-4:]}"
 
 
+def run_optional_shell(
+    runner: AdbRunner, command: str, serial: str
+) -> tuple[AdbResult | None, str | None]:
+    """Run a non-fatal read-only shell probe, capturing `command_failed` errors."""
+    try:
+        return runner.shell(command, serial=serial), None
+    except AdbError as exc:
+        if exc.code != "command_failed":
+            raise
+        return None, (exc.message or str(exc))
+
+
 def parse_adb_devices(output: str) -> list[AdbDevice]:
     """Parse `adb devices -l` output into structured AdbDevice entries."""
     devices: list[AdbDevice] = []
