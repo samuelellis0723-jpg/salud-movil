@@ -94,6 +94,19 @@ El proyecto funcionará desde Linux Mint. El teléfono será administrado median
 
 La compatibilidad de las funciones se comprobará directamente en el dispositivo. No se asumirá que todas las funciones están disponibles en esta versión de HyperOS.
 
+### Compatibilidad ADB verificada en dispositivo real
+
+Validación en vivo ejecutada desde Linux Mint (`adb 1.0.41` / `34.0.4-debian`) sobre Xiaomi Redmi 13C (`23100RN82L`, nombre clave `gale`, hardware `mt6768`, Android 14 / SDK 34, compilación reportada por `ro.mi.os.version.name` como `V816.0.3.0.UGPMIXM` — equivalente interno a HyperOS `1.0.3.0.UGPMIXM`, ~7745 MB de RAM total):
+
+- **Capacidades ADB disponibles (`true`):**
+  - `pm list packages` (`-s`, `-3`, `-d`): operativo (449 paquetes detectados: 339 de sistema, 110 de usuario, 3 deshabilitados).
+  - `dumpsys package`, `dumpsys battery`, `dumpsys meminfo`, `top -n 1 -b`, `getprop`, `/proc/meminfo` y `df -k /data /storage/emulated`: operativos sin restricciones.
+  - `appops query-op SYSTEM_ALERT_WINDOW allow` y `settings get secure enabled_accessibility_services`: operativos.
+  - `dumpsys notification`: operativo para conteo por paquete (sin retener ni exponer texto/títulos de notificaciones).
+- **Limitaciones y valores `unavailable` observados:**
+  - `settings get secure msa_switch` y `settings get secure limit_ad_tracking`: devuelven `null` (`unavailable`) en esta compilación de HyperOS (`global.personalized_ad_enabled` devolvió `3` y `global.ad_aaid` devolvió identificador enmascarado).
+  - `du -sk /sdcard/*` y `find -H /sdcard -type f -size +50M`: exceden el timeout por defecto de `15.0s` cuando el almacenamiento FUSE contiene un volumen elevado de datos (~155 GB usados), degradando de forma controlada a `unavailable` sin interrumpir el resto del informe.
+
 ---
 
 ## 4. Funcionalidades principales
