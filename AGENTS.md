@@ -52,13 +52,25 @@ Si el binario `redmi-ai` no está en el `PATH` del entorno actual, ejecuta exact
 | `ads` | Investigación multi-señal de publicidad; `--watch SECONDS` vigila ventanas activas | `python3 -m redmi_ai ads --json` |
 | `report` | Genera y guarda informe en `reports/` (`--output-dir DIR`, `.md` o `.json` con `--json`) | `python3 -m redmi_ai report` |
 
+### Subcomandos de administración controlada (solo confirmación humana en TTY)
+
+> **Recordatorio crítico para agentes:** Ningún agente puede ejecutar estos comandos ni canalizar confirmaciones (`SI`/`CONFIRMAR`) hacia ellos. Sin una terminal TTY real, la CLI aborta antes de contactar ADB y registra el intento en `logs/operations.jsonl`. Solo el usuario humano puede ejecutarlos y aprobarlos manualmente en su terminal.
+
+| Subcomando | Propósito | Ejemplo |
+|---|---|---|
+| `app disable <PKG>` | Deshabilitar paquete para el usuario `0` (`pm disable-user --user 0`, reversible con `pm enable`) | `python3 -m redmi_ai app disable com.miui.msa.global --reason "Quitar anuncios"` |
+| `app enable <PKG>` | Re-habilitar paquete deshabilitado (`pm enable`, reversible con `pm disable-user --user 0`) | `python3 -m redmi_ai app enable com.miui.msa.global` |
+| `permission revoke <PKG> <PERM>` | Revocar permiso en tiempo de ejecución (`pm revoke`, reversible con `pm grant`) | `python3 -m redmi_ai permission revoke com.example.app android.permission.CAMERA` |
+
+Opciones comunes: `--reason <texto>` (por defecto `"Solicitud manual del usuario"`) y `--logs-dir <DIR>` (por defecto `logs/`).
+
 ---
 
 ## Estructura del proyecto y pruebas
 
 - `redmi_ai/android/`: runner ADB (`adb.py`) e inspectores (`device.py`, `packages.py`, `permissions.py`, `storage.py`, `processes.py`, `ads.py`).
 - `redmi_ai/security/`: sanitizador PII (`sanitizer.py`), políticas de paquetes protegidos (`policies.py`), compuerta TTY (`approval.py`) y auditoría JSONL (`audit.py`).
-- `redmi_ai/commands/`: orquestación de informes (`inspection.py`).
+- `redmi_ai/commands/`: orquestación de informes (`inspection.py`) y acciones controladas reversibles (`applications.py`).
 - `redmi_ai/cli.py` y `redmi_ai/__main__.py`: punto de entrada CLI.
 - `reports/`: destino por defecto de informes generados (`.md` y `.json` ignorados por git).
 - `logs/`: bitácora de operaciones (`operations.jsonl` ignorado por git).

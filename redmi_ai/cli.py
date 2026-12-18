@@ -24,6 +24,7 @@ from redmi_ai.android.packages import (
 from redmi_ai.android.permissions import inspect_permissions
 from redmi_ai.android.processes import inspect_processes
 from redmi_ai.android.storage import inspect_storage
+from redmi_ai.commands.applications import run_cli_controlled_action
 from redmi_ai.commands.inspection import (
     ads_to_dict,
     device_info_to_dict,
@@ -37,6 +38,7 @@ from redmi_ai.commands.inspection import (
     save_report,
     storage_to_dict,
 )
+from redmi_ai.security.audit import AuditLogger
 from redmi_ai.security.sanitizer import sanitize_serial
 
 
@@ -63,6 +65,20 @@ def _build_global_parent_parser() -> argparse.ArgumentParser:
         ),
     )
     return parent
+
+
+def _add_controlled_action_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument(
+        "--reason",
+        default="Solicitud manual del usuario",
+        help="Motivo documentado de la operación controlada.",
+    )
+    subparser.add_argument(
+        "--logs-dir",
+        type=Path,
+        default=Path("logs"),
+        help="Directorio para guardar la bitácora de auditoría (por defecto: logs/).",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -166,6 +182,59 @@ def _build_parser() -> argparse.ArgumentParser:
         default=Path("reports"),
         help="Directorio destino para guardar el informe (por defecto: reports/).",
     )
+
+    app_parser = subparsers.add_parser(
+        "app",
+        parents=[global_parent],
+        help="Administrar aplicaciones de forma reversible con confirmación humana.",
+    )
+    app_parser.set_defaults(_help_parser=app_parser)
+    app_subparsers = app_parser.add_subparsers(dest="app_command")
+
+    app_disable_parser = app_subparsers.add_parser(
+        "disable",
+        parents=[global_parent],
+        help="Deshabilitar una aplicación para el usuario actual (reversible).",
+    )
+    app_disable_parser.add_argument(
+        "package",
+        help="Identificador del paquete Android a deshabilitar.",
+    )
+    _add_controlled_action_args(app_disable_parser)
+
+    app_enable_parser = app_subparsers.add_parser(
+        "enable",
+        parents=[global_parent],
+        help="Habilitar nuevamente una aplicación previamente deshabilitada.",
+    )
+    app_enable_parser.add_argument(
+        "package",
+        help="Identificador del paquete Android a habilitar.",
+    )
+    _add_controlled_action_args(app_enable_parser)
+
+    perm_parser = subparsers.add_parser(
+        "permission",
+        parents=[global_parent],
+        help="Gestionar permisos de aplicaciones con confirmación humana.",
+    )
+    perm_parser.set_defaults(_help_parser=perm_parser)
+    perm_subparsers = perm_parser.add_subparsers(dest="permission_command")
+
+    perm_revoke_parser = perm_subparsers.add_parser(
+        "revoke",
+        parents=[global_parent],
+        help="Revocar un permiso en tiempo de ejecución de un paquete (reversible).",
+    )
+    perm_revoke_parser.add_argument(
+        "package",
+        help="Identificador del paquete Android objetivo.",
+    )
+    perm_revoke_parser.add_argument(
+        "permission",
+        help="Nombre del permiso Android a revocar (p. ej. android.permission.CAMERA).",
+    )
+    _add_controlled_action_args(perm_revoke_parser)
 
     return parser
 
@@ -599,6 +668,106 @@ def _handle_report(
     return 0
 
 
+def _emit_controlled_action_result(
+    result: dict[str, object],
+    *,
+    as_json: bool,
+) -> int:
+    status = str(result.get("status", ""))
+    if as_json:
+        _print_json(result)
+        return 0 if status == "executed" else 1
+
+    if status == "executed":
+        verified_label = "verificada" if result.get("verified") else "no verificable (unavailable)"
+        print(f"Acción ejecutada: {result['command']} ({result['serial']})")
+        print(f"Motivo: {result['reason']}")
+        print(f"Verificación: {verified_label}")
+        print(f"Comando de reversión (rollback): {result['rollback_command']}")
+        print(f"Auditoría: {result['audit_log']}")
+        return 0
+
+    if status == "aborted_non_interactive":
+        # Non-TTY refusal message was already emitted by require_human_confirmation.
+        return 1
+
+    if status == "cancelled":
+        print(result.get("message") or "Operación cancelada por el usuario.")
+        return 1
+
+    if status == "blocked_by_policy":
+        print(
+            f"Acción bloqueada por política de seguridad: {result.get('reason')}",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(
+        f"Error al ejecutar acción controlada: {result.get('error') or result.get('message')}",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _handle_app(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    app_command = getattr(args, "app_command", None)
+    if not app_command:
+        args._help_parser.print_help(sys.stderr)
+        return 2
+
+    audit = AuditLogger(args.logs_dir)
+    prompt_out = sys.stderr if as_json else sys.stdout
+    result = run_cli_controlled_action(
+        runner,
+        requested_serial,
+        action=app_command,
+        package=args.package,
+        reason=args.reason,
+        audit=audit,
+        stdin=sys.stdin,
+        stdout=prompt_out,
+        include_sensitive=include_sensitive,
+    )
+    return _emit_controlled_action_result(result, as_json=as_json)
+
+
+def _handle_permission(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    perm_command = getattr(args, "permission_command", None)
+    if perm_command != "revoke":
+        args._help_parser.print_help(sys.stderr)
+        return 2
+
+    audit = AuditLogger(args.logs_dir)
+    prompt_out = sys.stderr if as_json else sys.stdout
+    result = run_cli_controlled_action(
+        runner,
+        requested_serial,
+        action="revoke_permission",
+        package=args.package,
+        permission=args.permission,
+        reason=args.reason,
+        audit=audit,
+        stdin=sys.stdin,
+        stdout=prompt_out,
+        include_sensitive=include_sensitive,
+    )
+    return _emit_controlled_action_result(result, as_json=as_json)
+
+
 _COMMAND_HANDLERS: dict[str, Callable[..., int]] = {
     "status": _handle_status,
     "inspect": _handle_inspect,
@@ -608,6 +777,8 @@ _COMMAND_HANDLERS: dict[str, Callable[..., int]] = {
     "processes": _handle_processes,
     "ads": _handle_ads,
     "report": _handle_report,
+    "app": _handle_app,
+    "permission": _handle_permission,
 }
 
 
