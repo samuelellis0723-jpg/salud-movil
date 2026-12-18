@@ -91,6 +91,7 @@ class PtySession:
         else:
             env.pop("ANDROID_SERIAL", None)
 
+        slave_closed = False
         try:
             winsize = struct.pack("HHHH", max(4, rows), max(20, cols), 0, 0)
             fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
@@ -104,15 +105,13 @@ class PtySession:
                 start_new_session=True,
                 close_fds=True,
             )
+            os.close(slave_fd)
+            slave_closed = True
         except Exception:
             os.close(master_fd)
-            os.close(slave_fd)
-            raise
-        finally:
-            try:
+            if not slave_closed:
                 os.close(slave_fd)
-            except OSError:
-                pass
+            raise
 
         return cls(master_fd=master_fd, proc=proc)
 
@@ -120,19 +119,35 @@ class PtySession:
         return not self._closed and self.proc.poll() is None
 
     def write(self, data: bytes) -> None:
-        if self._closed:
+        if self._closed or not data:
             return
-        os.write(self.master_fd, data)
+        view = memoryview(data)
+        offset = 0
+        attempts = 0
+        while offset < len(view) and not self._closed and attempts < 50:
+            try:
+                written = os.write(self.master_fd, view[offset:])
+                if written <= 0:
+                    break
+                offset += written
+            except BlockingIOError:
+                attempts += 1
+                import time
+                time.sleep(0.005)
+            except OSError:
+                break
 
-    def read_nonblocking(self, size: int = 8192) -> bytes:
+    def read_nonblocking(self, size: int = 8192) -> bytes | None:
+        """Read available PTY output; return b'' if would block, or None on EOF/EIO."""
         if self._closed:
-            return b""
+            return None
         try:
-            return os.read(self.master_fd, size)
+            chunk = os.read(self.master_fd, size)
+            return None if chunk == b"" else chunk
         except BlockingIOError:
             return b""
         except OSError:
-            return b""
+            return None
 
     def resize(self, cols: int, rows: int) -> None:
         if self._closed:

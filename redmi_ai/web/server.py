@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import contextlib
 import hashlib
 import hmac
@@ -34,7 +35,11 @@ from redmi_ai.commands.extras import (
     resolve_github_release_apk,
     switch_to_wifi_adb,
 )
-from redmi_ai.commands.inspection import run_full_inspection, sanitize_string
+from redmi_ai.commands.inspection import (
+    run_full_inspection,
+    sanitize_payload,
+    sanitize_string,
+)
 from redmi_ai.security.audit import AuditLogger
 from redmi_ai.security.sanitizer import sanitize_serial
 from redmi_ai.web.pty_manager import PtySession, list_terminal_presets
@@ -155,11 +160,18 @@ class SaludMovilServer:
             self.port = int(self._server.sockets[0].getsockname()[1])
 
     async def stop(self) -> None:
-        for task in list(self._bg_tasks):
+        tasks = list(self._bg_tasks)
+        for task in tasks:
             task.cancel()
-        for pty_sess in list(self._active_ptys):
-            pty_sess.close()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        loop = asyncio.get_running_loop()
+        ptys = list(self._active_ptys)
         self._active_ptys.clear()
+        for pty_sess in ptys:
+            with contextlib.suppress(Exception):
+                loop.remove_reader(pty_sess.master_fd)
+            await asyncio.to_thread(pty_sess.close)
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
@@ -251,8 +263,13 @@ class SaludMovilServer:
 
         try:
             body_bytes = b""
-            content_len = int(headers.get("content-length") or "0")
-            if content_len > 350 * 1024 * 1024:
+            raw_cl = headers.get("content-length")
+            content_len = int(raw_cl) if raw_cl is not None else 0
+            if content_len < 0:
+                await self._send_json(writer, 400, {"error": "Content-Length inválido."})
+                writer.close()
+                return
+            if content_len > 310 * 1024 * 1024:
                 await self._send_json(writer, 413, {"error": "Cuerpo demasiado grande."})
                 writer.close()
                 return
@@ -260,8 +277,18 @@ class SaludMovilServer:
                 body_bytes = await asyncio.wait_for(reader.readexactly(content_len), timeout=60.0)
 
             await self._dispatch_http(writer, method, path, query, headers, body_bytes)
+        except ValueError:
+            await self._send_json(writer, 400, {"error": "Cabecera HTTP inválida."})
         except Exception as exc:
-            await self._send_json(writer, 500, {"error": f"Error interno: {exc}"})
+            await self._send_json(
+                writer,
+                500,
+                {
+                    "error": sanitize_string(
+                        f"Error interno: {exc}", include_sensitive=self.include_sensitive
+                    )
+                },
+            )
         finally:
             if not writer.is_closing():
                 writer.close()
@@ -333,7 +360,7 @@ class SaludMovilServer:
                 if origin and origin not in self._allowed_origins():
                     await self._send_json(writer, 403, {"error": "Origen no permitido (CSRF bloqueado)."})
                     return
-            await self._handle_api(writer, method, path, query, body_bytes)
+            await self._handle_api(writer, method, path, query, headers, body_bytes)
             return
 
         await self._send_json(writer, 404, {"error": f"Ruta no encontrada: {path}"})
@@ -344,12 +371,18 @@ class SaludMovilServer:
         method: str,
         path: str,
         query: dict[str, list[str]],
+        headers: dict[str, str],
         body_bytes: bytes,
     ) -> None:
+        is_binary_apk = (
+            path == "/api/install"
+            and method == "POST"
+            and headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream"
+        )
         payload: dict[str, Any] = {}
-        if body_bytes:
+        if body_bytes and not is_binary_apk:
             try:
-                decoded = json.loads(body_bytes.decode("utf-8"))
+                decoded = await asyncio.to_thread(lambda: json.loads(body_bytes.decode("utf-8")))
                 if not isinstance(decoded, dict):
                     await self._send_json(writer, 400, {"error": "El cuerpo JSON debe ser un objeto."})
                     return
@@ -375,7 +408,12 @@ class SaludMovilServer:
                 return
 
             if path == "/api/history" and method == "GET":
-                history = await asyncio.to_thread(read_audit_history, self.audit, 100)
+                history = await asyncio.to_thread(
+                    read_audit_history,
+                    self.audit,
+                    100,
+                    include_sensitive=self.include_sensitive,
+                )
                 await self._send_json(writer, 200, {"history": history})
                 return
 
@@ -396,8 +434,15 @@ class SaludMovilServer:
                     run_full_inspection, self.runner, serial, include_sensitive=self.include_sensitive
                 )
                 telemetry = await asyncio.to_thread(collect_live_telemetry, self.runner, serial)
-                optimizer = build_optimizer_snapshot(
-                    self.runner, serial, include_sensitive=self.include_sensitive, inspection_data=inspection
+                safe_telemetry = sanitize_payload(
+                    asdict(telemetry), include_sensitive=self.include_sensitive, raw_serial=serial
+                )
+                optimizer = await asyncio.to_thread(
+                    build_optimizer_snapshot,
+                    self.runner,
+                    serial,
+                    include_sensitive=self.include_sensitive,
+                    inspection_data=inspection,
                 )
                 await self._send_json(
                     writer,
@@ -405,7 +450,7 @@ class SaludMovilServer:
                     {
                         "device_id": resolved_id,
                         "inspection": inspection,
-                        "telemetry": asdict(telemetry),
+                        "telemetry": safe_telemetry,
                         "optimizer": optimizer,
                     },
                 )
@@ -414,13 +459,16 @@ class SaludMovilServer:
             if path == "/api/telemetry" and method == "GET":
                 serial, resolved_id = await asyncio.to_thread(self._resolve_target_serial, device_id)
                 telemetry = await asyncio.to_thread(collect_live_telemetry, self.runner, serial)
+                safe_telemetry = sanitize_payload(
+                    asdict(telemetry), include_sensitive=self.include_sensitive, raw_serial=serial
+                )
                 await self._send_json(
                     writer,
                     200,
                     {
                         "device_id": resolved_id,
                         "serial": sanitize_serial(serial, include_sensitive=self.include_sensitive),
-                        "telemetry": asdict(telemetry),
+                        "telemetry": safe_telemetry,
                     },
                 )
                 return
@@ -468,6 +516,35 @@ class SaludMovilServer:
                 return
 
             if path == "/api/install" and method == "POST":
+                if is_binary_apk:
+                    serial, resolved_id = await asyncio.to_thread(self._resolve_target_serial, device_id)
+                    confirmed = headers.get("x-saludmovil-confirmed", "").lower() == "true"
+                    if len(body_bytes) > 300 * 1024 * 1024:
+                        await self._send_json(writer, 413, {"error": "El APK excede el tamaño máximo permitido (300 MB)."})
+                        return
+                    temp_dir = Path(tempfile.mkdtemp(prefix="saludmovil_upload_"))
+                    try:
+                        raw_name = urllib.parse.unquote(headers.get("x-apk-filename") or "upload.apk")
+                        safe_name = Path(raw_name).name
+                        if not safe_name.lower().endswith(".apk"):
+                            safe_name += ".apk"
+                        apk_file = temp_dir / safe_name
+                        await asyncio.to_thread(apk_file.write_bytes, body_bytes)
+                        res = await asyncio.to_thread(
+                            install_apk,
+                            self.runner,
+                            serial,
+                            local_path=apk_file,
+                            confirmed=confirmed,
+                            audit=self.audit,
+                            include_sensitive=self.include_sensitive,
+                        )
+                    finally:
+                        shutil.rmtree(temp_dir, ignore_errors=True)
+                    res["device_id"] = resolved_id
+                    await self._send_json(writer, 200, res)
+                    return
+
                 mode = str(payload.get("mode") or "execute")
                 github_url = payload.get("github_url")
                 if mode == "preview":
@@ -497,7 +574,6 @@ class SaludMovilServer:
                     )
                 else:
                     raw_b64 = payload.get("apk_base64")
-                    local_path_arg = payload.get("local_path")
                     if raw_b64:
                         temp_dir = Path(tempfile.mkdtemp(prefix="saludmovil_upload_"))
                         try:
@@ -505,7 +581,13 @@ class SaludMovilServer:
                             if not safe_name.lower().endswith(".apk"):
                                 safe_name += ".apk"
                             apk_file = temp_dir / safe_name
-                            apk_file.write_bytes(base64.b64decode(str(raw_b64), validate=True))
+                            decoded_apk = await asyncio.to_thread(
+                                base64.b64decode, str(raw_b64), None, True
+                            )
+                            if len(decoded_apk) > 300 * 1024 * 1024:
+                                await self._send_json(writer, 413, {"error": "El APK excede el tamaño máximo permitido (300 MB)."})
+                                return
+                            await asyncio.to_thread(apk_file.write_bytes, decoded_apk)
                             res = await asyncio.to_thread(
                                 install_apk,
                                 self.runner,
@@ -517,16 +599,6 @@ class SaludMovilServer:
                             )
                         finally:
                             shutil.rmtree(temp_dir, ignore_errors=True)
-                    elif local_path_arg:
-                        res = await asyncio.to_thread(
-                            install_apk,
-                            self.runner,
-                            serial,
-                            local_path=Path(str(local_path_arg)),
-                            confirmed=confirmed,
-                            audit=self.audit,
-                            include_sensitive=self.include_sensitive,
-                        )
                     else:
                         await self._send_json(writer, 400, {"error": "Indica un archivo .apk o URL de GitHub."})
                         return
@@ -612,7 +684,7 @@ class SaludMovilServer:
                 await ws.send_close(4401, "Auth required")
                 return
             auth_msg = json.loads(raw_auth)
-            if auth_msg.get("type") != "auth" or not self._check_token(auth_msg.get("token")):
+            if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth" or not self._check_token(auth_msg.get("token")):
                 await ws.send_close(4401, "Unauthorized")
                 return
             await ws.send_json({"type": "auth_ok"})
@@ -625,8 +697,8 @@ class SaludMovilServer:
                 await self._ws_terminal_loop(ws)
             else:
                 await ws.send_close(1008, "Unknown WebSocket endpoint")
-        except (asyncio.TimeoutError, json.JSONDecodeError, OSError):
-            await ws.send_close(1011, "Session ended")
+        except (asyncio.TimeoutError, json.JSONDecodeError, ValueError, TypeError, OSError):
+            await ws.send_close(4401, "Session ended")
         finally:
             if not writer.is_closing():
                 writer.close()
@@ -668,12 +740,15 @@ class SaludMovilServer:
                             self._resolve_target_serial, selected_id
                         )
                         snap = await asyncio.to_thread(collect_live_telemetry, self.runner, serial)
+                        safe_snap = sanitize_payload(
+                            asdict(snap), include_sensitive=self.include_sensitive, raw_serial=serial
+                        )
                         await ws.send_json(
                             {
                                 "type": "telemetry",
                                 "device_id": resolved_id,
                                 "devices": pub_devices,
-                                "telemetry": asdict(snap),
+                                "telemetry": safe_snap,
                             }
                         )
                     else:
@@ -724,9 +799,13 @@ class SaludMovilServer:
         ctrl_task = asyncio.create_task(_recv_control())
         self._bg_tasks.add(ctrl_task)
         last_pair: tuple[str, str] | None = None
+        last_device_id: str | None = None
         try:
-            serial, resolved_id = await asyncio.to_thread(self._resolve_target_serial, selected_id)
             while not ws.closed and not stopped:
+                serial, resolved_id = await asyncio.to_thread(self._resolve_target_serial, selected_id)
+                if resolved_id != last_device_id:
+                    last_device_id = resolved_id
+                    last_pair = None
                 pair = await asyncio.to_thread(_sample_foreground_component, self.runner, serial)
                 if pair is not None and pair != last_pair:
                     last_pair = pair
@@ -740,7 +819,13 @@ class SaludMovilServer:
                     )
                 await asyncio.sleep(1.2)
         except AdbError as exc:
-            await ws.send_json({"type": "error", "code": exc.code, "message": str(exc)})
+            await ws.send_json(
+                {
+                    "type": "error",
+                    "code": exc.code,
+                    "message": sanitize_string(str(exc), include_sensitive=self.include_sensitive),
+                }
+            )
         finally:
             ctrl_task.cancel()
             self._bg_tasks.discard(ctrl_task)
@@ -749,16 +834,46 @@ class SaludMovilServer:
 
     async def _ws_terminal_loop(self, ws: WebSocketConnection) -> None:
         pty_sess: PtySession | None = None
-        reader_task: asyncio.Task[None] | None = None
         loop = asyncio.get_running_loop()
+        out_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+        async def _writer_worker() -> None:
+            while True:
+                item = await out_queue.get()
+                if item is None:
+                    break
+                await ws.send_json(item)
+
+        writer_task = asyncio.create_task(_writer_worker())
+        self._bg_tasks.add(writer_task)
+
+        def _cleanup_pty() -> None:
+            nonlocal pty_sess
+            if pty_sess is None:
+                return
+            sess = pty_sess
+            pty_sess = None
+            with contextlib.suppress(Exception):
+                loop.remove_reader(sess.master_fd)
+            sess.close()
+            self._active_ptys.discard(sess)
 
         def _on_pty_readable() -> None:
             if pty_sess is None:
                 return
             chunk = pty_sess.read_nonblocking(8192)
+            if chunk is None:
+                tail = decoder.decode(b"", final=True)
+                if tail:
+                    out_queue.put_nowait({"type": "output", "data": tail})
+                _cleanup_pty()
+                out_queue.put_nowait({"type": "closed"})
+                return
             if chunk:
-                text = chunk.decode("utf-8", errors="replace")
-                asyncio.create_task(ws.send_json({"type": "output", "data": text}))
+                text = decoder.decode(chunk, final=False)
+                if text:
+                    out_queue.put_nowait({"type": "output", "data": text})
 
         try:
             while not ws.closed:
@@ -769,18 +884,21 @@ class SaludMovilServer:
                     msg = json.loads(raw)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(msg, dict):
+                    continue
                 mtype = msg.get("type")
 
                 if mtype == "spawn":
-                    if pty_sess is not None:
-                        with contextlib.suppress(Exception):
-                            loop.remove_reader(pty_sess.master_fd)
-                        pty_sess.close()
-                        self._active_ptys.discard(pty_sess)
+                    _cleanup_pty()
+                    decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
                     preset = str(msg.get("preset") or "bash")
-                    cols = int(msg.get("cols") or 100)
-                    rows = int(msg.get("rows") or 28)
+                    try:
+                        cols = int(msg.get("cols") or 100)
+                        rows = int(msg.get("rows") or 28)
+                    except (TypeError, ValueError):
+                        await ws.send_json({"type": "error", "message": "Dimensiones cols/rows inválidas."})
+                        continue
                     req_dev_id = msg.get("device_id")
                     target_serial = self._id_to_serial.get(str(req_dev_id)) if req_dev_id else None
                     try:
@@ -811,18 +929,19 @@ class SaludMovilServer:
                     )
                 elif mtype == "input" and pty_sess is not None:
                     data = str(msg.get("data") or "").encode("utf-8", errors="replace")
-                    pty_sess.write(data)
+                    await asyncio.to_thread(pty_sess.write, data)
                 elif mtype == "resize" and pty_sess is not None:
-                    cols = int(msg.get("cols") or 100)
-                    rows = int(msg.get("rows") or 28)
+                    try:
+                        cols = int(msg.get("cols") or 100)
+                        rows = int(msg.get("rows") or 28)
+                    except (TypeError, ValueError):
+                        continue
                     pty_sess.resize(cols, rows)
                 elif mtype == "close":
                     break
         finally:
-            if reader_task is not None:
-                reader_task.cancel()
-            if pty_sess is not None:
-                with contextlib.suppress(Exception):
-                    loop.remove_reader(pty_sess.master_fd)
-                pty_sess.close()
-                self._active_ptys.discard(pty_sess)
+            _cleanup_pty()
+            out_queue.put_nowait(None)
+            self._bg_tasks.discard(writer_task)
+            with contextlib.suppress(asyncio.CancelledError):
+                await writer_task

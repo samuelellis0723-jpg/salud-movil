@@ -112,6 +112,30 @@ def evaluate_package_action(package: str, action: str) -> PolicyDecision:
             reason=f"Otorgar permiso a '{package}' es una acción de recuperación reversible.",
         )
 
+    if normalized_action == "revoke_overlay":
+        if package in PROTECTED_PACKAGES:
+            return PolicyDecision(
+                allowed=False,
+                risk_level="Alto",
+                reason=(
+                    f"No se permite revocar superposición del paquete crítico protegido '{package}'."
+                ),
+            )
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Medio",
+            reason=(
+                f"Denegar superposición (SYSTEM_ALERT_WINDOW) de '{package}' es reversible con 'appops set ... allow'."
+            ),
+        )
+
+    if normalized_action == "grant_overlay":
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Bajo",
+            reason=f"Permitir superposición (SYSTEM_ALERT_WINDOW) para '{package}' es reversible.",
+        )
+
     if normalized_action == "enable":
         return PolicyDecision(
             allowed=True,

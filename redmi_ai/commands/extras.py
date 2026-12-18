@@ -14,6 +14,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 from redmi_ai.android.adb import AdbError, AdbResult, AdbRunner
+from redmi_ai.android.packages import (
+    _command_failure_reason,
+    _parse_pm_packages,
+    inspect_package,
+)
 from redmi_ai.commands.applications import (
     _capture_app_state,
     _capture_permission_state,
@@ -22,7 +27,11 @@ from redmi_ai.commands.applications import (
     _normalize_reason,
     _write_command_failure,
 )
-from redmi_ai.commands.inspection import run_full_inspection, sanitize_string
+from redmi_ai.commands.inspection import (
+    run_full_inspection,
+    sanitize_payload,
+    sanitize_string,
+)
 from redmi_ai.security.audit import AuditLogger
 from redmi_ai.security.policies import (
     PROTECTED_PACKAGES,
@@ -53,9 +62,13 @@ _RB_GRANT_RE = re.compile(
 _RB_INSTALL_EXISTING_RE = re.compile(
     r"^cmd\s+package\s+install-existing\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)$"
 )
-_RB_UNINSTALL_USER_RE = re.compile(
-    r"^pm\s+uninstall\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)$"
+_RB_OVERLAY_ALLOW_RE = re.compile(
+    r"^appops\s+set\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\s+SYSTEM_ALERT_WINDOW\s+allow$"
 )
+_RB_OVERLAY_DENY_RE = re.compile(
+    r"^appops\s+set\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\s+SYSTEM_ALERT_WINDOW\s+deny$"
+)
+_GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 _SUPPORTED_WEB_ACTIONS = frozenset(
     {
@@ -63,6 +76,8 @@ _SUPPORTED_WEB_ACTIONS = frozenset(
         "enable",
         "revoke_permission",
         "grant_permission",
+        "revoke_overlay",
+        "grant_overlay",
         "uninstall_user",
         "uninstall_system_user0",
         "install_existing",
@@ -80,6 +95,13 @@ def _build_web_action_spec(
     normalized = action.strip().lower() if isinstance(action, str) else ""
     if normalized not in _SUPPORTED_WEB_ACTIONS:
         raise ValueError(f"Acción no soportada: {action!r}")
+
+    if normalized == "revoke_permission" and permission == "android.permission.SYSTEM_ALERT_WINDOW":
+        normalized = "revoke_overlay"
+        permission = None
+    elif normalized == "grant_permission" and permission == "android.permission.SYSTEM_ALERT_WINDOW":
+        normalized = "grant_overlay"
+        permission = None
 
     effective_reason = _normalize_reason(reason)
     decision: PolicyDecision = evaluate_package_action(package, normalized)
@@ -121,6 +143,16 @@ def _build_web_action_spec(
         command = f"pm grant {package} {permission}" if valid_both else ""
         rollback_command = f"pm revoke {package} {permission}" if valid_both else ""
         what_changes = f"Se restaurará el permiso '{permission}' para '{package}'."
+    elif normalized == "revoke_overlay":
+        target = f"{package}:SYSTEM_ALERT_WINDOW"
+        command = f"appops set {package} SYSTEM_ALERT_WINDOW deny" if pkg_valid else ""
+        rollback_command = f"appops set {package} SYSTEM_ALERT_WINDOW allow" if pkg_valid else ""
+        what_changes = f"Se denegará el permiso de superposición (SYSTEM_ALERT_WINDOW) de '{package}'."
+    elif normalized == "grant_overlay":
+        target = f"{package}:SYSTEM_ALERT_WINDOW"
+        command = f"appops set {package} SYSTEM_ALERT_WINDOW allow" if pkg_valid else ""
+        rollback_command = f"appops set {package} SYSTEM_ALERT_WINDOW deny" if pkg_valid else ""
+        what_changes = f"Se permitirá nuevamente la superposición (SYSTEM_ALERT_WINDOW) para '{package}'."
     elif normalized == "uninstall_user":
         target = package
         command = f"pm uninstall {package}" if pkg_valid else ""
@@ -176,6 +208,35 @@ def preview_web_action(
     return spec
 
 
+def _capture_overlay_state(
+    runner: AdbRunner, serial: str, package: str, *, include_sensitive: bool
+) -> dict[str, Any]:
+    try:
+        res = runner.shell(f"appops get {package} SYSTEM_ALERT_WINDOW", serial=serial)
+    except AdbError as exc:
+        return {
+            "allowed": None,
+            "source": "appops_get",
+            "unavailable": sanitize_string(str(exc), include_sensitive=include_sensitive, raw_serial=serial),
+        }
+    combined = f"{res.stderr}\n{res.stdout}".lower()
+    if "allow" in combined:
+        return {"allowed": True, "source": "appops_get", "unavailable": None}
+    if "deny" in combined or "ignore" in combined or "default" in combined:
+        return {"allowed": False, "source": "appops_get", "unavailable": None}
+    return {"allowed": None, "source": "appops_get", "unavailable": "Estado appops no reconocido"}
+
+
+def _is_system_package(runner: AdbRunner, serial: str, package: str) -> bool | None:
+    try:
+        sys_res = runner.shell("pm list packages -s", serial=serial)
+    except AdbError:
+        return None
+    if sys_res.returncode == 0 and sys_res.stdout.strip():
+        return package in _parse_pm_packages(sys_res.stdout)
+    return None
+
+
 def _verify_web_state(
     runner: AdbRunner,
     serial: str,
@@ -186,6 +247,14 @@ def _verify_web_state(
     action = spec["action"]
     package = spec["package"]
     permission = spec["permission"]
+
+    if action in {"revoke_overlay", "grant_overlay"}:
+        state = _capture_overlay_state(runner, serial, package, include_sensitive=include_sensitive)
+        expected = action == "grant_overlay"
+        allowed = state.get("allowed")
+        if allowed is None:
+            return False, state
+        return allowed is expected, state
 
     if action in {"revoke_permission", "grant_permission"}:
         assert isinstance(permission, str)
@@ -267,7 +336,34 @@ def execute_confirmed_web_action(
             "audit_log": str(log_path),
         }
 
-    if spec["action"] in {"revoke_permission", "grant_permission"}:
+    if spec["action"] == "uninstall_user":
+        is_sys = _is_system_package(runner, serial, spec["package"])
+        if is_sys is True:
+            msg = f"El paquete '{spec['package']}' es del sistema; usa 'uninstall_system_user0' en lugar de 'uninstall_user'."
+            log_path = audit.record(
+                event_type=spec["action"],
+                target=spec["target"],
+                command=spec["command"],
+                status="blocked_by_policy",
+                previous_state={"reason": sanitize_string(spec["reason"], include_sensitive=include_sensitive, raw_serial=serial)},
+                rollback_command=None,
+            )
+            return {
+                "status": "blocked_by_policy",
+                "serial": display_serial,
+                "action": spec["action"],
+                "target": spec["target"],
+                "command": spec["command"],
+                "rollback_command": None,
+                "message": msg,
+                "audit_log": str(log_path),
+            }
+
+    if spec["action"] in {"revoke_overlay", "grant_overlay"}:
+        prev_state = _capture_overlay_state(
+            runner, serial, spec["package"], include_sensitive=include_sensitive
+        )
+    elif spec["action"] in {"revoke_permission", "grant_permission"}:
         assert isinstance(spec["permission"], str)
         prev_state = _capture_permission_state(
             runner, serial, spec["package"], spec["permission"], include_sensitive=include_sensitive
@@ -276,7 +372,9 @@ def execute_confirmed_web_action(
         prev_state = _capture_app_state(
             runner, serial, spec["package"], include_sensitive=include_sensitive
         )
-    prev_state["reason"] = spec["reason"]
+    prev_state["reason"] = sanitize_string(
+        spec["reason"], include_sensitive=include_sensitive, raw_serial=serial
+    )
 
     try:
         res = runner.shell(spec["command"], serial=serial)
@@ -329,16 +427,23 @@ def execute_confirmed_web_action(
         runner, serial, spec, include_sensitive=include_sensitive
     )
     rollback_cmd = spec["rollback_command"] or None
+    verification_failed = not verified and resulting_state.get("unavailable") is None
+    final_status = "failed" if verification_failed else "executed"
     log_path = audit.record(
         event_type=spec["action"],
         target=spec["target"],
         command=spec["command"],
-        status="executed",
+        status=final_status,
         previous_state=prev_state,
         rollback_command=rollback_cmd,
     )
+    msg = (
+        f"El comando terminó pero el estado resultante de '{spec['target']}' no refleja el cambio esperado."
+        if verification_failed
+        else f"Acción '{spec['action']}' ejecutada sobre '{spec['target']}'."
+    )
     return {
-        "status": "executed",
+        "status": final_status,
         "serial": display_serial,
         "action": spec["action"],
         "target": spec["target"],
@@ -347,7 +452,7 @@ def execute_confirmed_web_action(
         "previous_state": prev_state,
         "resulting_state": resulting_state,
         "verified": verified,
-        "message": f"Acción '{spec['action']}' ejecutada sobre '{spec['target']}'.",
+        "message": msg,
         "audit_log": str(log_path),
     }
 
@@ -364,7 +469,8 @@ def parse_rollback_command(rollback_command: str) -> tuple[str, str, str | None]
         (_RB_ENABLE_RE, "enable"),
         (_RB_DISABLE_RE, "disable"),
         (_RB_INSTALL_EXISTING_RE, "install_existing"),
-        (_RB_UNINSTALL_USER_RE, "uninstall_user"),
+        (_RB_OVERLAY_ALLOW_RE, "grant_overlay"),
+        (_RB_OVERLAY_DENY_RE, "revoke_overlay"),
     ):
         match = pattern.fullmatch(cleaned)
         if match:
@@ -377,7 +483,9 @@ def parse_rollback_command(rollback_command: str) -> tuple[str, str, str | None]
     return None
 
 
-def read_audit_history(audit: AuditLogger, limit: int = 100) -> list[dict[str, Any]]:
+def read_audit_history(
+    audit: AuditLogger, limit: int = 100, *, include_sensitive: bool = False
+) -> list[dict[str, Any]]:
     """Read `operations.jsonl` newest-first with rollback eligibility metadata."""
     if not audit.log_file.exists():
         return []
@@ -396,19 +504,18 @@ def read_audit_history(audit: AuditLogger, limit: int = 100) -> list[dict[str, A
         rb_cmd = item.get("rollback_command")
         parsed_rb = parse_rollback_command(rb_cmd) if isinstance(rb_cmd, str) else None
         can_rollback = item.get("status") == "executed" and parsed_rb is not None
-        entries.append(
-            {
-                "id": f"op_{idx + 1}",
-                "timestamp": item.get("timestamp", ""),
-                "event_type": item.get("event_type", ""),
-                "target": item.get("target", ""),
-                "command": item.get("command", ""),
-                "status": item.get("status", ""),
-                "previous_state": item.get("previous_state"),
-                "rollback_command": rb_cmd,
-                "can_rollback": can_rollback,
-            }
-        )
+        raw_entry = {
+            "id": f"op_{idx + 1}",
+            "timestamp": item.get("timestamp", ""),
+            "event_type": item.get("event_type", ""),
+            "target": item.get("target", ""),
+            "command": item.get("command", ""),
+            "status": item.get("status", ""),
+            "previous_state": item.get("previous_state"),
+            "rollback_command": rb_cmd,
+            "can_rollback": can_rollback,
+        }
+        entries.append(sanitize_payload(raw_entry, include_sensitive=include_sensitive))
     entries.reverse()
     return entries[: max(1, limit)]
 
@@ -455,6 +562,26 @@ def _validate_github_https_url(url: str) -> urllib.parse.ParseResult:
     return parsed
 
 
+class _SafeGitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every HTTP redirect hop against the GitHub HTTPS allowlist."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        abs_url = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_github_https_url(abs_url)
+        return super().redirect_request(req, fp, code, msg, headers, abs_url)
+
+
+def _default_safe_urlopen(req: urllib.request.Request, timeout: float = 15.0):
+    opener = urllib.request.build_opener(_SafeGitHubRedirectHandler())
+    return opener.open(req, timeout=timeout)
+
+
+def _validate_github_segment(seg: str, label: str) -> str:
+    if not seg or seg in {".", ".."} or not _GITHUB_SEGMENT_RE.fullmatch(seg):
+        raise ValueError(f"Segmento de GitHub inválido ({label}): {seg!r}")
+    return urllib.parse.quote(seg, safe="")
+
+
 def resolve_github_release_apk(
     url: str,
     *,
@@ -462,7 +589,7 @@ def resolve_github_release_apk(
 ) -> dict[str, Any]:
     """Resolve a GitHub Releases page or direct `.apk` URL into a downloadable APK asset."""
     parsed = _validate_github_https_url(url)
-    opener = urlopen_fn or urllib.request.urlopen
+    opener = urlopen_fn or _default_safe_urlopen
 
     if parsed.path.lower().endswith(".apk"):
         filename = Path(parsed.path).name or "package.apk"
@@ -470,9 +597,11 @@ def resolve_github_release_apk(
 
     parts = [p for p in parsed.path.split("/") if p]
     if parsed.hostname and parsed.hostname.lower() == "github.com" and len(parts) >= 4 and parts[2] == "releases":
-        owner, repo = parts[0], parts[1]
+        owner = _validate_github_segment(parts[0], "owner")
+        repo = _validate_github_segment(parts[1], "repo")
         if len(parts) >= 5 and parts[3] == "tag":
-            api_url = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{parts[4]}"
+            tag = _validate_github_segment(parts[4], "tag")
+            api_url = f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}"
         else:
             api_url = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
     else:
@@ -551,7 +680,7 @@ def install_apk(
             "audit_log": str(log_path),
         }
 
-    opener = urlopen_fn or urllib.request.urlopen
+    opener = urlopen_fn or _default_safe_urlopen
     temp_dir: Path | None = None
     try:
         if github_url is not None:
@@ -577,6 +706,8 @@ def install_apk(
         else:
             assert local_path is not None
             apk_path = local_path
+            if apk_path.is_file() and apk_path.stat().st_size > max_bytes:
+                raise ValueError("El APK excede el tamaño máximo permitido (300 MB).")
 
         _validate_apk_file(apk_path)
         res = runner.run(["-s", serial, "install", "-r", str(apk_path)], timeout=120.0)
@@ -689,7 +820,11 @@ def switch_to_wifi_adb(
         "status": status,
         "serial": display_serial,
         "target": endpoint,
-        "message": combined or f"Conectado por ADB Wi-Fi a {endpoint}.",
+        "message": sanitize_string(
+            combined or f"Conectado por ADB Wi-Fi a {endpoint}.",
+            include_sensitive=include_sensitive,
+            raw_serial=serial,
+        ),
         "rollback_command": rollback_cmd if ok else None,
         "audit_log": str(log_path),
     }
@@ -736,7 +871,8 @@ def build_optimizer_snapshot(
     """Merge packages, processes, permissions, and ad findings into ranked optimizer targets."""
     data = inspection_data or run_full_inspection(runner, serial, include_sensitive=include_sensitive)
 
-    packages_items = (data.get("packages") or {}).get("items") or []
+    apps_block = data.get("apps") or {}
+    packages_items = apps_block.get("packages") or (data.get("packages") or {}).get("items") or []
     proc_mem = (data.get("processes") or {}).get("top_memory") or []
     proc_cpu = (data.get("processes") or {}).get("top_cpu") or []
     overlay_set = set((data.get("permissions") or {}).get("overlay_packages") or [])
@@ -794,7 +930,7 @@ def build_optimizer_snapshot(
         else:
             allowed_actions = ["enable"] if not is_enabled else ["disable"]
             if has_overlay:
-                allowed_actions.append("revoke_permission")
+                allowed_actions.append("revoke_overlay")
             if is_system:
                 allowed_actions.append("uninstall_system_user0")
             else:

@@ -105,6 +105,25 @@ class TestPtyManager(unittest.TestCase):
         with self.assertRaises(OSError):
             os.fstat(master_fd)
 
+    def test_pty_read_nonblocking_returns_none_after_child_exit(self) -> None:
+        import time
+
+        session = PtySession.spawn(
+            preset="bash",
+            command_override=["/bin/bash", "-c", "echo DONE"],
+        )
+        try:
+            eof_seen = False
+            for _ in range(30):
+                chunk = session.read_nonblocking(4096)
+                if chunk is None:
+                    eof_seen = True
+                    break
+                time.sleep(0.02)
+            self.assertTrue(eof_seen)
+        finally:
+            session.close()
+
 
 if __name__ == "__main__":
     unittest.main()

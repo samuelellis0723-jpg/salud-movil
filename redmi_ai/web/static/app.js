@@ -325,7 +325,8 @@
         const actionLabels = {
           disable: "Deshabilitar",
           enable: "Habilitar",
-          revoke_permission: "Revocar overlay",
+          revoke_overlay: "Revocar overlay",
+          revoke_permission: "Revocar permiso",
           uninstall_user: "Desinstalar",
           uninstall_system_user0: "Desinstalar (user 0)",
         };
@@ -347,47 +348,48 @@
   }
 
   async function handleOptimizerAction(action, item) {
-    const permission = action === "revoke_permission" ? "android.permission.SYSTEM_ALERT_WINDOW" : null;
-    const preview = await apiFetch("/api/actions/preview", {
-      method: "POST",
-      body: JSON.stringify({
-        action,
-        package: item.package,
-        permission,
-        is_system: item.is_system,
-        reason: `Optimización desde SaludMovil (${action})`,
-      }),
-    });
-    if (!preview.allowed) {
-      showBanner(`Bloqueado por política: ${preview.policy_reason}`);
-      return;
-    }
-    const ok = await openConfirmModal({
-      title: `Confirmar: ${action}`,
-      target: preview.target,
-      what_changes: preview.what_changes,
-      risk: `${preview.risk_level} — ${preview.policy_reason}`,
-      command: preview.command,
-      rollback_command: preview.rollback_command,
-      warning: preview.warning,
-      reinforced_warning: preview.reinforced_warning,
-    });
-    if (!ok) return;
+    try {
+      const preview = await apiFetch("/api/actions/preview", {
+        method: "POST",
+        body: JSON.stringify({
+          action,
+          package: item.package,
+          is_system: item.is_system,
+          reason: `Optimización desde SaludMovil (${action})`,
+        }),
+      });
+      if (!preview.allowed) {
+        showBanner(`Bloqueado por política: ${preview.policy_reason}`);
+        return;
+      }
+      const ok = await openConfirmModal({
+        title: `Confirmar: ${action}`,
+        target: preview.target,
+        what_changes: preview.what_changes,
+        risk: `${preview.risk_level} — ${preview.policy_reason}`,
+        command: preview.command,
+        rollback_command: preview.rollback_command,
+        warning: preview.warning,
+        reinforced_warning: preview.reinforced_warning,
+      });
+      if (!ok) return;
 
-    const res = await apiFetch("/api/actions/execute", {
-      method: "POST",
-      body: JSON.stringify({
-        device_id: state.deviceId,
-        action,
-        package: item.package,
-        permission,
-        reason: `Optimización desde SaludMovil (${action})`,
-        confirmed: true,
-      }),
-    });
-    showBanner(res.message);
-    await loadHistory();
-    await runFullScan();
+      const res = await apiFetch("/api/actions/execute", {
+        method: "POST",
+        body: JSON.stringify({
+          device_id: state.deviceId,
+          action,
+          package: item.package,
+          reason: `Optimización desde SaludMovil (${action})`,
+          confirmed: true,
+        }),
+      });
+      showBanner(res.message);
+      await loadHistory();
+      await runFullScan();
+    } catch (err) {
+      showBanner(`Error: ${err.message}`);
+    }
   }
 
   async function loadHistory() {
@@ -420,17 +422,21 @@
             rollback_command: h.command,
           });
           if (!ok) return;
-          const res = await apiFetch("/api/rollback", {
-            method: "POST",
-            body: JSON.stringify({
-              device_id: state.deviceId,
-              rollback_command: h.rollback_command,
-              confirmed: true,
-            }),
-          });
-          showBanner(res.message);
-          await loadHistory();
-          await runFullScan();
+          try {
+            const res = await apiFetch("/api/rollback", {
+              method: "POST",
+              body: JSON.stringify({
+                device_id: state.deviceId,
+                rollback_command: h.rollback_command,
+                confirmed: true,
+              }),
+            });
+            showBanner(res.message);
+            await loadHistory();
+            await runFullScan();
+          } catch (err) {
+            showBanner(`Error en rollback: ${err.message}`);
+          }
         });
         tdRb.appendChild(btn);
       } else {
@@ -570,6 +576,9 @@
       if (state.telemetryWs && state.telemetryWs.readyState === WebSocket.OPEN) {
         state.telemetryWs.send(JSON.stringify({ type: "select_device", device_id: state.deviceId }));
       }
+      if (state.watchWs && state.watchWs.readyState === WebSocket.OPEN) {
+        state.watchWs.send(JSON.stringify({ type: "select_device", device_id: state.deviceId }));
+      }
       runFullScan();
     });
 
@@ -635,22 +644,22 @@
         rollback_command: "Desinstalar desde Optimizador",
       });
       if (!ok) return;
-      const buf = await file.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let bin = "";
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      const b64 = btoa(bin);
-      const res = await apiFetch("/api/install", {
-        method: "POST",
-        body: JSON.stringify({
-          device_id: state.deviceId,
-          filename: file.name,
-          apk_base64: b64,
-          confirmed: true,
-        }),
-      });
-      showBanner(res.message);
-      await loadHistory();
+      try {
+        const query = state.deviceId ? `?device_id=${encodeURIComponent(state.deviceId)}` : "";
+        const res = await apiFetch(`/api/install${query}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Apk-Filename": encodeURIComponent(file.name),
+            "X-SaludMovil-Confirmed": "true",
+          },
+          body: file,
+        });
+        showBanner(res.message);
+        await loadHistory();
+      } catch (err) {
+        showBanner(`Error instalando APK: ${err.message}`);
+      }
     });
 
     document.getElementById("btn-install-github").addEventListener("click", async () => {

@@ -165,10 +165,47 @@ class TestPoliciesAndWebActions(unittest.TestCase):
     def test_parse_rollback_rejects_arbitrary_shell(self) -> None:
         self.assertIsNone(parse_rollback_command("rm -rf /"))
         self.assertIsNone(parse_rollback_command("pm enable com.example.app; id"))
+        self.assertIsNone(parse_rollback_command("pm uninstall com.example.app"))
         self.assertEqual(
             parse_rollback_command("pm grant com.example.app android.permission.CAMERA"),
             ("grant_permission", "com.example.app", "android.permission.CAMERA"),
         )
+        self.assertEqual(
+            parse_rollback_command("appops set com.example.app SYSTEM_ALERT_WINDOW allow"),
+            ("grant_overlay", "com.example.app", None),
+        )
+
+    def test_revoke_overlay_uses_appops_and_uninstall_user_blocks_system_apps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = AuditLogger(Path(tmp))
+            overlay_allowed = {"val": True}
+
+            def handle_appops_get(_cmd: str) -> AdbResult:
+                return AdbResult(0, "SYSTEM_ALERT_WINDOW: allow" if overlay_allowed["val"] else "SYSTEM_ALERT_WINDOW: deny", "")
+
+            def handle_appops_deny(_cmd: str) -> AdbResult:
+                overlay_allowed["val"] = False
+                return AdbResult(0, "", "")
+
+            runner = _MockExtrasRunner(
+                shell_map={
+                    "pm list packages -s": AdbResult(0, "package:com.miui.msa.global\n", ""),
+                    "appops get com.example.heavy SYSTEM_ALERT_WINDOW": handle_appops_get,
+                    "appops set com.example.heavy SYSTEM_ALERT_WINDOW deny": handle_appops_deny,
+                }
+            )
+            blocked = execute_confirmed_web_action(
+                runner, "ABC12345", "uninstall_user", "com.miui.msa.global",
+                confirmed=True, audit=audit,
+            )
+            self.assertEqual(blocked["status"], "blocked_by_policy")
+
+            ov = execute_confirmed_web_action(
+                runner, "ABC12345", "revoke_overlay", "com.example.heavy",
+                confirmed=True, audit=audit,
+            )
+            self.assertEqual(ov["status"], "executed")
+            self.assertEqual(ov["rollback_command"], "appops set com.example.heavy SYSTEM_ALERT_WINDOW allow")
 
 
 class TestExtrasApkWifiScrcpyOptimizer(unittest.TestCase):
@@ -249,8 +286,8 @@ class TestExtrasApkWifiScrcpyOptimizer(unittest.TestCase):
 
     def test_build_optimizer_snapshot_ranks_bottlenecks_and_protects_critical(self) -> None:
         inspection_data = {
-            "packages": {
-                "items": [
+            "apps": {
+                "packages": [
                     {"name": "com.miui.msa.global", "is_system": True, "is_enabled": True, "known_ad_related": True, "notes": "MSA"},
                     {"name": "com.android.systemui", "is_system": True, "is_enabled": True, "known_ad_related": False, "notes": ""},
                     {"name": "com.example.heavy", "is_system": False, "is_enabled": True, "known_ad_related": False, "notes": ""},
@@ -273,6 +310,7 @@ class TestExtrasApkWifiScrcpyOptimizer(unittest.TestCase):
         self.assertTrue(items["com.android.systemui"]["is_protected"])
         self.assertIn("uninstall_system_user0", items["com.miui.msa.global"]["allowed_actions"])
         self.assertIn("uninstall_user", items["com.example.heavy"]["allowed_actions"])
+        self.assertIn("revoke_overlay", items["com.example.heavy"]["allowed_actions"])
         self.assertGreater(items["com.example.heavy"]["score"], 0)
 
 

@@ -110,6 +110,8 @@
           this.fitSession(sess);
         } else if (msg.type === "output" && term) {
           term.write(msg.data || "");
+        } else if (msg.type === "closed" && term) {
+          term.write("\r\n[Sesión PTY finalizada]\r\n");
         } else if (msg.type === "error" && term) {
           term.write(`\r\n[Error PTY] ${msg.message || "Error desconocido"}\r\n`);
         }
@@ -143,6 +145,8 @@
       if (!sess) return;
       if (sess.ws.readyState === WebSocket.OPEN) {
         sess.ws.send(JSON.stringify({ type: "close" }));
+        sess.ws.close();
+      } else if (sess.ws.readyState === WebSocket.CONNECTING) {
         sess.ws.close();
       }
       if (sess.term) sess.term.dispose();
