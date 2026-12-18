@@ -10,9 +10,17 @@ from pathlib import Path
 from typing import Callable
 
 from redmi_ai.android.adb import AdbError, AdbRunner, SubprocessAdbRunner
-from redmi_ai.android.ads import investigate_ads, watch_ad_activity
+from redmi_ai.android.ads import (
+    _validate_positive_number,
+    investigate_ads,
+    watch_ad_activity,
+)
 from redmi_ai.android.device import collect_device_info
-from redmi_ai.android.packages import inspect_package, list_packages
+from redmi_ai.android.packages import (
+    _validate_package_name,
+    inspect_package,
+    list_packages,
+)
 from redmi_ai.android.permissions import inspect_permissions
 from redmi_ai.android.processes import inspect_processes
 from redmi_ai.android.storage import inspect_storage
@@ -166,6 +174,14 @@ def _print_json(payload: object) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def _validate_positive_int(value: int, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(
+            f"{name} debe ser un entero positivo, recibido: {value!r}"
+        )
+    return value
+
+
 def _handle_status(
     runner: AdbRunner,
     args: argparse.Namespace,
@@ -259,8 +275,10 @@ def _handle_apps(
     as_json: bool,
     include_sensitive: bool,
 ) -> int:
+    if args.package is not None:
+        _validate_package_name(args.package)
     serial = runner.resolve_serial(requested_serial)
-    if args.package:
+    if args.package is not None:
         detail = sanitize_payload(
             inspect_package(runner, serial, args.package),
             include_sensitive=include_sensitive,
@@ -337,6 +355,9 @@ def _handle_permissions(
     as_json: bool,
     include_sensitive: bool,
 ) -> int:
+    if args.packages is not None:
+        for pkg in args.packages:
+            _validate_package_name(pkg)
     serial = runner.resolve_serial(requested_serial)
     audit = inspect_permissions(runner, serial, packages=args.packages)
     perm_data = permissions_to_dict(
@@ -378,12 +399,13 @@ def _handle_storage(
     as_json: bool,
     include_sensitive: bool,
 ) -> int:
+    min_large_mb = _validate_positive_int(args.min_large_mb, "min_large_mb")
     serial = runner.resolve_serial(requested_serial)
     report = inspect_storage(
         runner,
         serial,
         include_sensitive=include_sensitive,
-        min_large_mb=args.min_large_mb,
+        min_large_mb=min_large_mb,
     )
     storage_data = storage_to_dict(
         report, include_sensitive=include_sensitive, raw_serial=serial
@@ -427,8 +449,9 @@ def _handle_processes(
     as_json: bool,
     include_sensitive: bool,
 ) -> int:
+    limit = _validate_positive_int(args.limit, "limit")
     serial = runner.resolve_serial(requested_serial)
-    report = inspect_processes(runner, serial, limit=args.limit)
+    report = inspect_processes(runner, serial, limit=limit)
     proc_data = processes_to_dict(
         report, include_sensitive=include_sensitive, raw_serial=serial
     )
@@ -468,6 +491,8 @@ def _handle_ads(
     as_json: bool,
     include_sensitive: bool,
 ) -> int:
+    if args.watch is not None:
+        _validate_positive_number(args.watch, "watch")
     serial = runner.resolve_serial(requested_serial)
     packages = list_packages(runner, serial)
     permissions = inspect_permissions(runner, serial)

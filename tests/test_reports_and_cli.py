@@ -443,6 +443,41 @@ class TestCliAndReports(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertNotIn("Traceback", err)
 
+    def test_cli_validates_watch_and_empty_package_before_touching_adb(self) -> None:
+        disconnected_err = AdbError(
+            code="no_device",
+            message="No hay dispositivo conectado.",
+            hint="Conecta el teléfono.",
+        )
+        for bad_argv in (
+            ["ads", "--watch", "0"],
+            ["ads", "--watch", "-5"],
+            ["ads", "--watch", "nan"],
+            ["apps", "--package", ""],
+            ["apps", "--package", "bad;pkg"],
+            ["permissions", "--package", ""],
+            ["storage", "--min-large-mb", "0"],
+            ["processes", "--limit", "0"],
+        ):
+            with self.subTest(bad_argv=bad_argv):
+                runner = _FullMockAdbRunner(raise_on_resolve=disconnected_err)
+                code, out, err = _run_cli(bad_argv, runner=runner)
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("Error de parámetro", err)
+                self.assertNotIn("Error ADB", err)
+                self.assertEqual(runner.resolved_requests, [])
+                self.assertEqual(runner.calls, [])
+
+        # Also verify connected runner does not fall back to listing all apps
+        connected_runner = _FullMockAdbRunner()
+        code, out, err = _run_cli(["apps", "--package", ""], runner=connected_runner)
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("Error de parámetro", err)
+        self.assertEqual(connected_runner.resolved_requests, [])
+        self.assertEqual(connected_runner.calls, [])
+
     def test_cli_handles_adb_error_cleanly_without_traceback(self) -> None:
         adb_err = AdbError(
             code="no_device",
