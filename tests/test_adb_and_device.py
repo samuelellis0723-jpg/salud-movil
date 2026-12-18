@@ -253,6 +253,49 @@ class TestDeviceRecognition(unittest.TestCase):
         self.assertEqual(info.battery_level, 100)
         self.assertEqual(info.battery_status, "Full")
 
+    def test_dumpsys_permission_denial_and_cant_find_service_with_zero_exit(self) -> None:
+        responses = {
+            "getprop ro.product.manufacturer": AdbResult(0, "Xiaomi\n", ""),
+            "getprop ro.product.model": AdbResult(0, "23100RN82L\n", ""),
+            "getprop ro.build.version.release": AdbResult(0, "14\n", ""),
+            "getprop ro.build.version.sdk": AdbResult(0, "34\n", ""),
+            "getprop ro.mi.os.version.name": AdbResult(0, "OS1.0\n", ""),
+            "cat /proc/meminfo": AdbResult(0, "MemTotal: 7812340 kB\n", ""),
+            "dumpsys battery": AdbResult(
+                0,
+                "Permission Denial: can't dump BatteryService from from pid=1234, uid=2000\n",
+                "",
+            ),
+            "dumpsys notification": AdbResult(
+                0,
+                "Can't find service: notification\n",
+                "",
+            ),
+            "dumpsys package com.android.settings": AdbResult(
+                0,
+                "\n".join(
+                    [
+                        "Packages:",
+                        "  Package [com.android.settings] (12345):",
+                        "    userId=1000",
+                        "    pkg=Package{com.android.settings}",
+                        "    declared permissions:",
+                        "      com.example.TEST: description=permission denied fallback",
+                    ]
+                ),
+                "",
+            ),
+        }
+        info = collect_device_info(_FakeAdbRunner(responses), serial="SER3")
+        self.assertIsNone(info.battery_level)
+        self.assertIn("battery", info.unavailable)
+        self.assertIn("Permission Denial:", info.unavailable["battery"])
+        self.assertFalse(info.adb_capabilities["dumpsys_notification"])
+        self.assertIn("dumpsys_notification", info.unavailable)
+        self.assertIn("Can't find service:", info.unavailable["dumpsys_notification"])
+        self.assertTrue(info.adb_capabilities["dumpsys_package"])
+        self.assertNotIn("dumpsys_package", info.unavailable)
+
 
 if __name__ == "__main__":
     unittest.main()

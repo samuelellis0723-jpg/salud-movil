@@ -58,13 +58,38 @@ class DeviceInfo:
     unavailable: dict[str, str] = field(default_factory=dict)
 
 
+_STDERR_FAILURE_MARKERS = (
+    "permission denied",
+    "permission denial:",
+    "securityexception",
+    "can't find service:",
+)
+
+_STDOUT_FAILURE_PREFIXES = (
+    "permission denial:",
+    "can't find service:",
+    "securityexception:",
+    "java.lang.securityexception:",
+    "permission denied",
+)
+
+
 def _failure_reason(result: AdbResult) -> str | None:
     combined = f"{result.stderr}\n{result.stdout}".strip()
-    lowered = combined.lower()
     if result.returncode != 0:
         return combined or f"código de salida {result.returncode}"
-    if "permission denied" in lowered or "securityexception" in lowered:
+
+    stderr_lower = result.stderr.lower()
+    if any(marker in stderr_lower for marker in _STDERR_FAILURE_MARKERS):
         return combined
+
+    non_empty_lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    for line in non_empty_lines[:3]:
+        lowered = line.lower()
+        if lowered.startswith(_STDOUT_FAILURE_PREFIXES):
+            return combined
+        if len(non_empty_lines) <= 2 and "permission denied" in lowered:
+            return combined
     return None
 
 
