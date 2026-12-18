@@ -1,0 +1,637 @@
+"""Argparse-based `redmi-ai` CLI entrypoint and subcommand handlers."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+from typing import Callable
+
+from redmi_ai.android.adb import AdbError, AdbRunner, SubprocessAdbRunner
+from redmi_ai.android.ads import investigate_ads, watch_ad_activity
+from redmi_ai.android.device import collect_device_info
+from redmi_ai.android.packages import inspect_package, list_packages
+from redmi_ai.android.permissions import inspect_permissions
+from redmi_ai.android.processes import inspect_processes
+from redmi_ai.android.storage import inspect_storage
+from redmi_ai.commands.inspection import (
+    ads_to_dict,
+    device_info_to_dict,
+    packages_to_dict,
+    permissions_to_dict,
+    processes_to_dict,
+    render_markdown_report,
+    run_full_inspection,
+    sanitize_payload,
+    sanitize_string,
+    save_report,
+    storage_to_dict,
+)
+from redmi_ai.security.sanitizer import sanitize_serial
+
+
+def _build_global_parent_parser() -> argparse.ArgumentParser:
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument(
+        "--serial",
+        default=argparse.SUPPRESS,
+        help="Serial del dispositivo ADB objetivo.",
+    )
+    parent.add_argument(
+        "--json",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Emitir salida estructurada en formato JSON.",
+    )
+    parent.add_argument(
+        "--include-sensitive",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "Incluir datos sensibles sin redactar (solo con autorización "
+            "explícita del usuario)."
+        ),
+    )
+    return parent
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    global_parent = _build_global_parent_parser()
+    parser = argparse.ArgumentParser(
+        prog="redmi-ai",
+        parents=[global_parent],
+        description=(
+            "CLI modular de diagnóstico e investigación de publicidad en "
+            "dispositivos Android/HyperOS por ADB."
+        ),
+    )
+    subparsers = parser.add_subparsers(dest="command")
+
+    subparsers.add_parser(
+        "status",
+        parents=[global_parent],
+        help="Comprobar conexión ADB, serial y estado básico del dispositivo.",
+    )
+    subparsers.add_parser(
+        "inspect",
+        parents=[global_parent],
+        help="Ejecutar diagnóstico completo de solo lectura en pantalla.",
+    )
+
+    apps_parser = subparsers.add_parser(
+        "apps",
+        parents=[global_parent],
+        help="Listar aplicaciones instaladas o inspeccionar un paquete específico.",
+    )
+    apps_parser.add_argument(
+        "--filter",
+        choices=["all", "system", "user", "disabled", "ads"],
+        default="all",
+        help="Filtrar el inventario por categoría.",
+    )
+    apps_parser.add_argument(
+        "--package",
+        default=None,
+        help="Inspeccionar metadatos detallados de un paquete específico.",
+    )
+
+    perms_parser = subparsers.add_parser(
+        "permissions",
+        parents=[global_parent],
+        help="Revisar permisos de superposición, accesibilidad y concesiones.",
+    )
+    perms_parser.add_argument(
+        "--package",
+        action="append",
+        dest="packages",
+        default=None,
+        help="Paquete adicional para revisar permisos sensibles (repetible).",
+    )
+
+    storage_parser = subparsers.add_parser(
+        "storage",
+        parents=[global_parent],
+        help="Analizar particiones, directorios y archivos grandes.",
+    )
+    storage_parser.add_argument(
+        "--min-large-mb",
+        type=int,
+        default=50,
+        help="Tamaño mínimo en MB para listar archivos grandes (por defecto: 50).",
+    )
+
+    proc_parser = subparsers.add_parser(
+        "processes",
+        parents=[global_parent],
+        help="Mostrar procesos con mayor consumo de memoria (PSS) y CPU.",
+    )
+    proc_parser.add_argument(
+        "--limit",
+        type=int,
+        default=15,
+        help="Cantidad máxima de procesos por ranking (por defecto: 15).",
+    )
+
+    ads_parser = subparsers.add_parser(
+        "ads",
+        parents=[global_parent],
+        help="Investigar posibles fuentes de publicidad con evidencia.",
+    )
+    ads_parser.add_argument(
+        "--watch",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="Vigilar cambios de ventana/actividad en primer plano durante SECONDS.",
+    )
+
+    report_parser = subparsers.add_parser(
+        "report",
+        parents=[global_parent],
+        help="Generar y guardar informe técnico completo en Markdown o JSON.",
+    )
+    report_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("reports"),
+        help="Directorio destino para guardar el informe (por defecto: reports/).",
+    )
+
+    return parser
+
+
+def _print_json(payload: object) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _handle_status(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    serial = runner.resolve_serial(requested_serial)
+    devices = runner.list_devices()
+    device_info = collect_device_info(runner, serial)
+
+    payload = {
+        "command": "status",
+        "serial": sanitize_serial(serial, include_sensitive=include_sensitive),
+        "include_sensitive": include_sensitive,
+        "devices": [
+            {
+                "serial": sanitize_serial(
+                    dev.serial, include_sensitive=include_sensitive
+                ),
+                "state": dev.state,
+                "model": sanitize_string(
+                    dev.model or "",
+                    include_sensitive=include_sensitive,
+                    raw_serial=serial,
+                )
+                or None,
+            }
+            for dev in devices
+        ],
+        "device": device_info_to_dict(
+            device_info, include_sensitive=include_sensitive, raw_serial=serial
+        ),
+    }
+
+    if as_json:
+        _print_json(payload)
+        return 0
+
+    dev_dict = payload["device"]
+    print(f"Dispositivo ADB activo: {payload['serial']}")
+    print(
+        f"Modelo: {dev_dict.get('manufacturer') or '?'} "
+        f"{dev_dict.get('model') or '?'} ({dev_dict.get('device') or '?'})"
+    )
+    print(
+        f"Sistema: {dev_dict.get('os_flavor') or '?'} "
+        f"{dev_dict.get('os_version') or ''} "
+        f"(Android {dev_dict.get('android_version') or '?'}, SDK {dev_dict.get('sdk_int') or '?'})"
+    )
+    if dev_dict.get("ram_total_mb") is not None:
+        print(
+            f"RAM: {dev_dict.get('ram_available_mb')} MB libres / "
+            f"{dev_dict.get('ram_total_mb')} MB totales"
+        )
+    if dev_dict.get("battery_level") is not None:
+        print(
+            f"Batería: {dev_dict.get('battery_level')}% "
+            f"({dev_dict.get('battery_status') or 'desconocido'})"
+        )
+    if dev_dict.get("unavailable"):
+        print(f"Limitaciones (unavailable): {len(dev_dict['unavailable'])}")
+    return 0
+
+
+def _handle_inspect(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    serial = runner.resolve_serial(requested_serial)
+    data = run_full_inspection(
+        runner, serial, include_sensitive=include_sensitive
+    )
+    if as_json:
+        _print_json(data)
+    else:
+        print(render_markdown_report(data))
+    return 0
+
+
+def _handle_apps(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    serial = runner.resolve_serial(requested_serial)
+    if args.package:
+        detail = sanitize_payload(
+            inspect_package(runner, serial, args.package),
+            include_sensitive=include_sensitive,
+            raw_serial=serial,
+        )
+        payload = {
+            "command": "apps",
+            "serial": sanitize_serial(serial, include_sensitive=include_sensitive),
+            "include_sensitive": include_sensitive,
+            "package": detail,
+        }
+        if as_json:
+            _print_json(payload)
+            return 0
+
+        print(f"Paquete: {detail.get('package')}")
+        print(f"Versión: {detail.get('versionName') or 'no disponible'}")
+        print(f"Instalador: {detail.get('installer') or 'no disponible'}")
+        print(f"Habilitado: {detail.get('enabled')}")
+        perms = detail.get("permissions", {})
+        print(
+            f"Permisos: {perms.get('granted_count', 0)} concedidos / "
+            f"{perms.get('requested_count', 0)} solicitados"
+        )
+        if detail.get("unavailable"):
+            print(f"No disponible (unavailable): {detail['unavailable']}")
+        return 0
+
+    packages = list_packages(runner, serial)
+    filter_mode = args.filter
+    if filter_mode == "system":
+        filtered = [pkg for pkg in packages if pkg.is_system]
+    elif filter_mode == "user":
+        filtered = [pkg for pkg in packages if not pkg.is_system]
+    elif filter_mode == "disabled":
+        filtered = [pkg for pkg in packages if not pkg.is_enabled]
+    elif filter_mode == "ads":
+        filtered = [pkg for pkg in packages if pkg.known_ad_related]
+    else:
+        filtered = packages
+
+    apps_data = packages_to_dict(
+        filtered, include_sensitive=include_sensitive, raw_serial=serial
+    )
+    payload = {
+        "command": "apps",
+        "serial": sanitize_serial(serial, include_sensitive=include_sensitive),
+        "include_sensitive": include_sensitive,
+        "filter": filter_mode,
+        **apps_data,
+    }
+    if as_json:
+        _print_json(payload)
+        return 0
+
+    print(
+        f"Aplicaciones ({filter_mode}) en {payload['serial']}: "
+        f"{payload['total']} paquetes "
+        f"({payload['system_count']} sistema, {payload['user_count']} usuario, "
+        f"{payload['disabled_count']} deshabilitados, {payload['known_ad_count']} publicidad)"
+    )
+    for pkg in payload["packages"]:
+        state = "habilitado" if pkg["is_enabled"] else "deshabilitado"
+        ad_tag = " [ADS/TELEMETRÍA]" if pkg["known_ad_related"] else ""
+        print(f"- {pkg['name']} ({pkg['category']}, {state}){ad_tag}")
+    return 0
+
+
+def _handle_permissions(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    serial = runner.resolve_serial(requested_serial)
+    audit = inspect_permissions(runner, serial, packages=args.packages)
+    perm_data = permissions_to_dict(
+        audit, include_sensitive=include_sensitive, raw_serial=serial
+    )
+    payload = {
+        "command": "permissions",
+        "serial": sanitize_serial(serial, include_sensitive=include_sensitive),
+        "include_sensitive": include_sensitive,
+        **perm_data,
+    }
+    if as_json:
+        _print_json(payload)
+        return 0
+
+    print(f"Auditoría de permisos ({payload['serial']}):")
+    print(f"- Superposición (SYSTEM_ALERT_WINDOW): {len(perm_data['overlay_packages'])}")
+    for pkg in perm_data["overlay_packages"]:
+        print(f"  * {pkg}")
+    print(f"- Accesibilidad habilitada: {len(perm_data['accessibility_services'])}")
+    for svc in perm_data["accessibility_services"]:
+        print(f"  * {svc}")
+    if perm_data["sensitive_grants"]:
+        print("- Permisos sensibles por paquete:")
+        for pkg, cats in perm_data["sensitive_grants"].items():
+            print(f"  * {pkg}: {', '.join(cats)}")
+    if perm_data["unavailable"]:
+        print("- No disponible (unavailable):")
+        for item in perm_data["unavailable"]:
+            print(f"  * {item}")
+    return 0
+
+
+def _handle_storage(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    serial = runner.resolve_serial(requested_serial)
+    report = inspect_storage(
+        runner,
+        serial,
+        include_sensitive=include_sensitive,
+        min_large_mb=args.min_large_mb,
+    )
+    storage_data = storage_to_dict(
+        report, include_sensitive=include_sensitive, raw_serial=serial
+    )
+    payload = {
+        "command": "storage",
+        "serial": sanitize_serial(serial, include_sensitive=include_sensitive),
+        "include_sensitive": include_sensitive,
+        **storage_data,
+    }
+    if as_json:
+        _print_json(payload)
+        return 0
+
+    print(f"Almacenamiento ({payload['serial']}):")
+    for part in storage_data["partitions"]:
+        print(
+            f"- {part['mountpoint']}: {part['used_mb']} MB / "
+            f"{part['total_mb']} MB ({part['use_percent']}%)"
+        )
+    if storage_data["top_directories"]:
+        print("Directorios principales:")
+        for entry in storage_data["top_directories"]:
+            print(f"  * {entry['path']}: {entry['size_mb']} MB")
+    if storage_data["large_files"]:
+        print(f"Archivos > {args.min_large_mb} MB:")
+        for entry in storage_data["large_files"]:
+            print(f"  * {entry['path']}")
+    if storage_data["unavailable"]:
+        print("No disponible (unavailable):")
+        for item in storage_data["unavailable"]:
+            print(f"  * {item}")
+    return 0
+
+
+def _handle_processes(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    serial = runner.resolve_serial(requested_serial)
+    report = inspect_processes(runner, serial, limit=args.limit)
+    proc_data = processes_to_dict(
+        report, include_sensitive=include_sensitive, raw_serial=serial
+    )
+    payload = {
+        "command": "processes",
+        "serial": sanitize_serial(serial, include_sensitive=include_sensitive),
+        "include_sensitive": include_sensitive,
+        **proc_data,
+    }
+    if as_json:
+        _print_json(payload)
+        return 0
+
+    print(f"Procesos principales ({payload['serial']}):")
+    if proc_data["top_memory"]:
+        print("Top Memoria (PSS):")
+        for item in proc_data["top_memory"]:
+            print(f"  * {item['process']} (PID {item['pid']}): {item['pss_mb']} MB")
+    if proc_data["top_cpu"]:
+        print("Top CPU:")
+        for item in proc_data["top_cpu"]:
+            print(
+                f"  * {item['process']} (PID {item['pid']}): {item['cpu_percent']}% CPU"
+            )
+    if proc_data["unavailable"]:
+        print("No disponible (unavailable):")
+        for item in proc_data["unavailable"]:
+            print(f"  * {item}")
+    return 0
+
+
+def _handle_ads(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    serial = runner.resolve_serial(requested_serial)
+    packages = list_packages(runner, serial)
+    permissions = inspect_permissions(runner, serial)
+    report = investigate_ads(
+        runner,
+        serial,
+        packages=packages,
+        permissions=permissions,
+        include_sensitive=include_sensitive,
+    )
+    ads_data = ads_to_dict(
+        report, include_sensitive=include_sensitive, raw_serial=serial
+    )
+
+    watch_transitions: list[dict[str, str]] | None = None
+    if args.watch is not None:
+        raw_transitions = watch_ad_activity(
+            runner, serial, duration_seconds=args.watch
+        )
+        watch_transitions = sanitize_payload(
+            raw_transitions, include_sensitive=include_sensitive, raw_serial=serial
+        )
+
+    payload: dict[str, object] = {
+        "command": "ads",
+        "serial": sanitize_serial(serial, include_sensitive=include_sensitive),
+        "include_sensitive": include_sensitive,
+        **ads_data,
+    }
+    if watch_transitions is not None:
+        payload["watch_transitions"] = watch_transitions
+
+    if as_json:
+        _print_json(payload)
+        return 0
+
+    print(f"Investigación de publicidad ({payload['serial']}):")
+    if ads_data["findings"]:
+        for finding in ads_data["findings"]:
+            print(
+                f"- [{finding['confidence']}] {finding['package']} — {finding['origin']}"
+            )
+            for ev in finding["evidence"]:
+                print(f"    Evidencia: {ev}")
+            print(f"    Acción: {finding['recommended_action']}")
+            print(f"    Riesgos: {finding['risks']}")
+    else:
+        print("- Sin fuentes activas de publicidad detectadas con evidencia.")
+
+    if watch_transitions is not None:
+        print(f"Vigilancia en primer plano ({args.watch}s):")
+        if watch_transitions:
+            for item in watch_transitions:
+                print(
+                    f"  * {item['timestamp']}: {item['package']}/{item['activity']}"
+                )
+        else:
+            print("  * Sin transiciones detectadas.")
+
+    if ads_data["unavailable"]:
+        print("No disponible (unavailable):")
+        for item in ads_data["unavailable"]:
+            print(f"  * {item}")
+    return 0
+
+
+def _handle_report(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    serial = runner.resolve_serial(requested_serial)
+    data = run_full_inspection(
+        runner, serial, include_sensitive=include_sensitive
+    )
+
+    device_block = data.get("device")
+    device_model = (
+        str(device_block.get("model") or device_block.get("device") or "").strip()
+        if isinstance(device_block, dict)
+        else ""
+    )
+    device_label = device_model or sanitize_serial(serial, include_sensitive=False)
+
+    if as_json:
+        json_content = json.dumps(data, ensure_ascii=False, indent=2)
+        saved_path = save_report(
+            json_content, args.output_dir, device_label, ext="json"
+        )
+        payload = {**data, "report_path": str(saved_path)}
+        _print_json(payload)
+        return 0
+
+    markdown = render_markdown_report(data)
+    saved_path = save_report(markdown, args.output_dir, device_label, ext="md")
+    print(f"Informe guardado en: {saved_path}")
+    print(f"Dispositivo: {device_label} ({data['serial']})")
+    unavail = data.get("unavailable")
+    if isinstance(unavail, list) and unavail:
+        print(f"Secciones con restricciones (unavailable): {len(unavail)}")
+    return 0
+
+
+_COMMAND_HANDLERS: dict[str, Callable[..., int]] = {
+    "status": _handle_status,
+    "inspect": _handle_inspect,
+    "apps": _handle_apps,
+    "permissions": _handle_permissions,
+    "storage": _handle_storage,
+    "processes": _handle_processes,
+    "ads": _handle_ads,
+    "report": _handle_report,
+}
+
+
+def main(argv: list[str] | None = None, runner: AdbRunner | None = None) -> int:
+    """CLI entrypoint for `redmi-ai` and `python3 -m redmi_ai`."""
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    command = getattr(args, "command", None)
+    if not command:
+        parser.print_help(sys.stderr)
+        return 2
+
+    requested_serial: str | None = getattr(args, "serial", None)
+    as_json = bool(getattr(args, "json", False))
+    include_sensitive = bool(getattr(args, "include_sensitive", False))
+
+    active_runner: AdbRunner = runner if runner is not None else SubprocessAdbRunner()
+    handler = _COMMAND_HANDLERS[command]
+
+    try:
+        return handler(
+            active_runner,
+            args,
+            requested_serial=requested_serial,
+            as_json=as_json,
+            include_sensitive=include_sensitive,
+        )
+    except AdbError as exc:
+        msg = sanitize_string(
+            exc.message,
+            include_sensitive=include_sensitive,
+            raw_serial=requested_serial or "",
+        )
+        hint = sanitize_string(
+            exc.hint,
+            include_sensitive=include_sensitive,
+            raw_serial=requested_serial or "",
+        )
+        print(f"Error ADB [{exc.code}]: {msg}", file=sys.stderr)
+        if hint:
+            print(f"Sugerencia: {hint}", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"Error de parámetro: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"Error de archivo o sistema: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nOperación interrumpida por el usuario.", file=sys.stderr)
+        return 130
