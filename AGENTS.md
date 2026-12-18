@@ -68,10 +68,15 @@ Opciones comunes: `--reason <texto>` (por defecto `"Solicitud manual del usuario
 
 ## Estructura del proyecto y pruebas
 
-- `redmi_ai/android/`: runner ADB (`adb.py`) e inspectores (`device.py`, `packages.py`, `permissions.py`, `storage.py`, `processes.py`, `ads.py`).
+- `redmi_ai/android/`: runner ADB (`adb.py`) e inspectores (`device.py`, `packages.py`, `permissions.py`, `storage.py`, `processes.py`, `ads.py`, `telemetry.py`).
 - `redmi_ai/security/`: sanitizador PII (`sanitizer.py`), políticas de paquetes protegidos (`policies.py`), compuerta TTY (`approval.py`) y auditoría JSONL (`audit.py`).
-- `redmi_ai/commands/`: orquestación de informes (`inspection.py`) y acciones controladas reversibles (`applications.py`).
-- `redmi_ai/cli.py` y `redmi_ai/__main__.py`: punto de entrada CLI.
+- `redmi_ai/commands/`: orquestación de informes (`inspection.py`), acciones controladas (`applications.py`) y funciones web de SaludMovil (`extras.py`).
+- `redmi_ai/web/`: servidor HTTP/WebSocket local en `127.0.0.1` con token de sesión (`server.py`, `ws.py`, `pty_manager.py`, `static/`).
+- `redmi_ai/cli.py`, `redmi_ai/__main__.py` y `saludmovil/`: puntos de entrada CLI (`redmi-ai` / `saludmovil`, incluyendo `ui`).
 - `reports/`: destino por defecto de informes generados (`.md` y `.json` ignorados por git).
 - `logs/`: bitácora de operaciones (`operations.jsonl` ignorado por git).
 - `tests/`: pruebas unitarias en Python stdlib `unittest` (`python3 -m unittest discover -s tests -v`).
+
+### Cockpit Web Local (`ui`)
+- Para iniciar el panel visual local en `127.0.0.1` con token aleatorio de sesión: `python3 -m saludmovil ui` o `python3 -m redmi_ai ui`.
+- Ningún agente debe eludir el modal de confirmación humano en la web ni invocar `/api/actions/execute` o `/api/rollback` con `confirmed: true` sin autorización explícita del usuario.

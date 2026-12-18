@@ -8,7 +8,7 @@
 
 Cuenta con dos superficies sobre el mismo motor Python + ADB (100% sin root por defecto):
 1. **CLI modular (`redmi-ai` / `python3 -m redmi_ai`):** operativa hoy para diagnóstico de solo lectura, investigación de publicidad y acciones reversibles confirmadas en terminal.
-2. **Cockpit Web Local (`saludmovil ui` — en diseño v1):** interfaz visual en `127.0.0.1` con detección automática por USB, dashboard de rendimiento y batería en vivo, optimizador con clics (deshabilitar, revocar permisos y desinstalar apps de usuario o de sistema no críticas con confirmación y rollback), vigilante de anuncios en vivo, instalador de APKs/GitHub Releases, ADB por Wi-Fi, botón `scrcpy` y una **mini terminal PTY integrada** para abrir `opencode`, `codex`, `claude` o `agy`.
+2. **Cockpit Web Local (`python3 -m saludmovil ui` / `python3 -m redmi_ai ui`):** interfaz visual en `127.0.0.1` con token de sesión, detección automática por USB, dashboard de rendimiento (batería, RAM/ZRAM, CPU) en vivo, optimizador con clics (deshabilitar, revocar permisos y desinstalar apps de usuario o de sistema no críticas con modal de confirmación y rollback), vigilante de anuncios en vivo, instalador de APKs/GitHub Releases, ADB por Wi-Fi, botón `scrcpy` y una **mini terminal PTY integrada** (`xterm.js`) para abrir `Bash`, `opencode`, `codex`, `claude` o `agy`.
 
 El objetivo es poder administrar, analizar, diagnosticar, optimizar y personalizar el teléfono mediante instrucciones en lenguaje natural, utilizando Codex CLI, agy, claude, opencode, entre otros, como agente de programación y herramientas como ADB para comunicarse con Android.
 

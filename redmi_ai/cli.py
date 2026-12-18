@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
+import webbrowser
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -82,10 +84,10 @@ def _add_controlled_action_args(subparser: argparse.ArgumentParser) -> None:
     )
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(prog: str = "redmi-ai") -> argparse.ArgumentParser:
     global_parent = _build_global_parent_parser()
     parser = argparse.ArgumentParser(
-        prog="redmi-ai",
+        prog=prog,
         parents=[global_parent],
         description=(
             "CLI modular de diagnóstico e investigación de publicidad en "
@@ -236,6 +238,40 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Nombre del permiso Android a revocar (p. ej. android.permission.CAMERA).",
     )
     _add_controlled_action_args(perm_revoke_parser)
+
+    ui_parser = subparsers.add_parser(
+        "ui",
+        parents=[global_parent],
+        help="Iniciar el Cockpit Web Local de SaludMovil en 127.0.0.1.",
+    )
+    ui_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Dirección local de escucha (solo se permite 127.0.0.1).",
+    )
+    ui_parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Puerto HTTP/WebSocket local (por defecto: 8765; 0 para automático).",
+    )
+    ui_parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="No abrir automáticamente el navegador web al iniciar.",
+    )
+    ui_parser.add_argument(
+        "--logs-dir",
+        type=Path,
+        default=Path("logs"),
+        help="Directorio para guardar la bitácora de auditoría (por defecto: logs/).",
+    )
+    ui_parser.add_argument(
+        "--interval",
+        type=float,
+        default=4.0,
+        help="Intervalo de refresco de telemetría en vivo en segundos (por defecto: 4.0).",
+    )
 
     return parser
 
@@ -786,6 +822,48 @@ def _handle_permission(
     return _emit_controlled_action_result(result, as_json=as_json)
 
 
+def _handle_ui(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    del requested_serial, as_json
+    from redmi_ai.web.server import SaludMovilServer
+
+    if args.host != "127.0.0.1":
+        raise ValueError(
+            f"SaludMovil solo puede escuchar en '127.0.0.1' por seguridad (recibido: {args.host!r})."
+        )
+    if isinstance(args.port, bool) or args.port < 0 or args.port > 65535:
+        raise ValueError(f"Puerto inválido: {args.port!r}")
+    interval = _validate_positive_number(args.interval, "interval")
+
+    async def _serve() -> None:
+        server = SaludMovilServer(
+            runner=runner,
+            host=args.host,
+            port=args.port,
+            logs_dir=args.logs_dir,
+            include_sensitive=include_sensitive,
+            telemetry_interval=interval,
+        )
+        await server.start()
+        print(f"SaludMovil Cockpit iniciado en: {server.url}")
+        print("Presiona Ctrl+C para detener el servidor local.")
+        if not args.no_browser:
+            webbrowser.open(server.url)
+        try:
+            await asyncio.Future()
+        finally:
+            await server.stop()
+
+    asyncio.run(_serve())
+    return 0
+
+
 _COMMAND_HANDLERS: dict[str, Callable[..., int]] = {
     "status": _handle_status,
     "inspect": _handle_inspect,
@@ -797,12 +875,18 @@ _COMMAND_HANDLERS: dict[str, Callable[..., int]] = {
     "report": _handle_report,
     "app": _handle_app,
     "permission": _handle_permission,
+    "ui": _handle_ui,
 }
 
 
-def main(argv: list[str] | None = None, runner: AdbRunner | None = None) -> int:
-    """CLI entrypoint for `redmi-ai` and `python3 -m redmi_ai`."""
-    parser = _build_parser()
+def main(
+    argv: list[str] | None = None,
+    runner: AdbRunner | None = None,
+    *,
+    prog: str = "redmi-ai",
+) -> int:
+    """CLI entrypoint for `redmi-ai`, `saludmovil`, and `python3 -m redmi_ai`."""
+    parser = _build_parser(prog=prog)
     args = parser.parse_args(argv)
 
     command = getattr(args, "command", None)
