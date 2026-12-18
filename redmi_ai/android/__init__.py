@@ -10,6 +10,12 @@ from redmi_ai.android.adb import (
     redact_serial,
     resolve_device_serial,
 )
+from redmi_ai.android.ads import (
+    AdFinding,
+    AdInvestigationReport,
+    investigate_ads,
+    watch_ad_activity,
+)
 from redmi_ai.android.device import DeviceInfo, collect_device_info
 from redmi_ai.android.packages import (
     KNOWN_AD_PACKAGES,
@@ -22,6 +28,8 @@ from redmi_ai.android.processes import ProcessReport, inspect_processes
 from redmi_ai.android.storage import StorageReport, inspect_storage
 
 __all__ = [
+    "AdFinding",
+    "AdInvestigationReport",
     "AdbDevice",
     "AdbError",
     "AdbResult",
@@ -38,8 +46,10 @@ __all__ = [
     "inspect_permissions",
     "inspect_processes",
     "inspect_storage",
+    "investigate_ads",
     "list_packages",
     "parse_adb_devices",
     "redact_serial",
     "resolve_device_serial",
+    "watch_ad_activity",
 ]
