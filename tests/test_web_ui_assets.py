@@ -1,0 +1,94 @@
+"""Unit and serving tests for SaludMovil static Web UI assets and security."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from redmi_ai.android.adb import AdbDevice, AdbResult, AdbRunner
+from redmi_ai.web.server import SaludMovilServer
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "redmi_ai" / "web" / "static"
+
+
+class _DummyRunner(AdbRunner):
+    def run(self, args: list[str], timeout: float = 15.0) -> AdbResult:
+        return AdbResult(0, "", "")
+
+    def shell(self, command: str, serial: str | None = None, timeout: float = 15.0) -> AdbResult:
+        return AdbResult(0, "", "")
+
+    def list_devices(self) -> list[AdbDevice]:
+        return []
+
+    def resolve_serial(self, requested: str | None = None) -> str:
+        return "DUMMY"
+
+
+class TestWebUiAssets(unittest.TestCase):
+    def test_static_files_exist_and_follow_security_and_a11y_rules(self) -> None:
+        required = [
+            _STATIC_DIR / "index.html",
+            _STATIC_DIR / "styles.css",
+            _STATIC_DIR / "app.js",
+            _STATIC_DIR / "terminal.js",
+            _STATIC_DIR / "vendor" / "xterm.js",
+            _STATIC_DIR / "vendor" / "xterm.css",
+            _STATIC_DIR / "vendor" / "addon-fit.js",
+        ]
+        for path in required:
+            self.assertTrue(path.is_file(), f"Missing static asset: {path}")
+
+        html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<meta name="color-scheme" content="dark light">', html)
+        self.assertIn('<dialog id="confirm-dialog"', html)
+        self.assertNotIn('role="dialog"', html)
+        self.assertNotIn('aria-modal', html)
+        self.assertNotIn("onclick=", html.lower())
+
+        for js_name in ("app.js", "terminal.js"):
+            js_text = (_STATIC_DIR / js_name).read_text(encoding="utf-8")
+            self.assertNotIn(".innerHTML", js_text, f"Unsafe innerHTML sink in {js_name}")
+
+    def test_server_serves_index_and_vendored_xterm_with_csp(self) -> None:
+        def _get(url: str) -> tuple[int, dict[str, str], str]:
+            try:
+                with urllib.request.urlopen(url, timeout=3.0) as resp:
+                    return resp.status, dict(resp.headers), resp.read().decode("utf-8", errors="replace")
+            except urllib.error.HTTPError as exc:
+                return exc.code, dict(exc.headers), exc.read().decode("utf-8", errors="replace")
+
+        async def scenario() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                srv = SaludMovilServer(
+                    runner=_DummyRunner(),
+                    port=0,
+                    token="ui-test-token",
+                    logs_dir=Path(tmp),
+                )
+                await srv.start()
+                try:
+                    base = f"http://127.0.0.1:{srv.port}"
+                    code_unauth, _, _ = await asyncio.to_thread(_get, f"{base}/")
+                    self.assertEqual(code_unauth, 401)
+
+                    code_ok, headers, body = await asyncio.to_thread(_get, f"{base}/?token=ui-test-token")
+                    self.assertEqual(code_ok, 200)
+                    self.assertIn('<meta name="saludmovil-token" content="ui-test-token">', body)
+                    self.assertIn("Content-Security-Policy", headers)
+
+                    code_js, _, xterm_body = await asyncio.to_thread(_get, f"{base}/static/vendor/xterm.js")
+                    self.assertEqual(code_js, 200)
+                    self.assertGreater(len(xterm_body), 10000)
+                finally:
+                    await srv.stop()
+
+        asyncio.run(scenario())
+
+
+if __name__ == "__main__":
+    unittest.main()
