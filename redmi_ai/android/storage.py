@@ -5,11 +5,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from redmi_ai.android.adb import AdbRunner
+from redmi_ai.android.adb import AdbResult, AdbRunner
 from redmi_ai.android.packages import _command_failure_reason
 from redmi_ai.security.sanitizer import sanitize_path
 
 _DU_LINE_RE = re.compile(r"^(\d+)\s+(.+)$")
+_PERSONAL_ERROR_PATH_RE = re.compile(
+    r"/(?:sdcard|storage/emulated/\d+)/(?:DCIM|Download|Documents|Pictures|WhatsApp)/[^\r\n:'\"]+",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -24,8 +28,9 @@ class StorageReport:
 
 def _parse_df_output(
     stdout: str, include_sensitive: bool
-) -> list[dict[str, object]]:
+) -> tuple[list[dict[str, object]], list[str]]:
     partitions: list[dict[str, object]] = []
+    inline_errors: list[str] = []
     pending_fs: str | None = None
 
     for raw_line in stdout.splitlines():
@@ -34,6 +39,7 @@ def _parse_df_output(
             continue
         lowered = line.lower()
         if lowered.startswith("df:"):
+            inline_errors.append(line)
             pending_fs = None
             continue
 
@@ -78,16 +84,20 @@ def _parse_df_output(
             }
         )
 
-    return partitions
+    return partitions, inline_errors
 
 
 def _parse_du_output(
     stdout: str, include_sensitive: bool
-) -> list[dict[str, object]]:
+) -> tuple[list[dict[str, object]], list[str]]:
     directories: list[dict[str, object]] = []
+    inline_errors: list[str] = []
     for raw_line in stdout.splitlines():
         line = raw_line.strip()
-        if not line or line.lower().startswith("du:"):
+        if not line:
+            continue
+        if line.lower().startswith("du:"):
+            inline_errors.append(line)
             continue
         match = _DU_LINE_RE.match(line)
         if not match:
@@ -105,7 +115,7 @@ def _parse_du_output(
             }
         )
     directories.sort(key=lambda item: int(item["size_kb"]), reverse=True)
-    return directories
+    return directories, inline_errors
 
 
 def _parse_find_output(
@@ -124,12 +134,45 @@ def _parse_find_output(
             continue
         if not line.startswith("/"):
             continue
-        sanitized = sanitize_path(line, include_sensitive=include_sensitive)
-        if sanitized not in seen:
-            seen.add(sanitized)
+        if line not in seen:
+            seen.add(line)
+            sanitized = sanitize_path(line, include_sensitive=include_sensitive)
             large_files.append({"path": sanitized})
 
     return large_files, inline_errors
+
+
+def _sanitize_error_paths(text: str, include_sensitive: bool) -> str:
+    if include_sensitive or not text:
+        return text
+    return _PERSONAL_ERROR_PATH_RE.sub(
+        lambda match: sanitize_path(
+            match.group(0).rstrip(), include_sensitive=include_sensitive
+        ),
+        text,
+    )
+
+
+def _storage_command_error(
+    label: str,
+    result: AdbResult,
+    include_sensitive: bool,
+    inline_errors: list[str],
+    has_parsed_entries: bool,
+) -> str | None:
+    stderr = result.stderr.strip()
+    if stderr:
+        return f"{label}: {_sanitize_error_paths(stderr, include_sensitive)}"
+    if inline_errors:
+        joined = "; ".join(inline_errors)
+        return f"{label}: {_sanitize_error_paths(joined, include_sensitive)}"
+    if result.returncode != 0:
+        return f"{label}: código de salida {result.returncode}"
+    if not has_parsed_entries:
+        reason = _command_failure_reason(result)
+        if reason is not None:
+            return f"{label}: {_sanitize_error_paths(reason, include_sensitive)}"
+    return None
 
 
 def inspect_storage(
@@ -151,35 +194,47 @@ def inspect_storage(
     unavailable: list[str] = []
 
     df_res = runner.shell("df -k /data /storage/emulated", serial=serial)
-    partitions = _parse_df_output(df_res.stdout, include_sensitive=include_sensitive)
-    df_err = _command_failure_reason(df_res)
-    if df_err is not None:
-        unavailable.append(f"df: {df_err}")
-    elif df_res.stderr.strip():
-        unavailable.append(f"df: {df_res.stderr.strip()}")
+    partitions, df_inline_errors = _parse_df_output(
+        df_res.stdout, include_sensitive=include_sensitive
+    )
+    df_msg = _storage_command_error(
+        "df",
+        df_res,
+        include_sensitive=include_sensitive,
+        inline_errors=df_inline_errors,
+        has_parsed_entries=bool(partitions),
+    )
+    if df_msg is not None:
+        unavailable.append(df_msg)
 
     du_res = runner.shell("du -sk /sdcard/*", serial=serial)
-    top_directories = _parse_du_output(
+    top_directories, du_inline_errors = _parse_du_output(
         du_res.stdout, include_sensitive=include_sensitive
     )
-    du_err = _command_failure_reason(du_res)
-    if du_err is not None:
-        unavailable.append(f"du: {du_err}")
-    elif du_res.stderr.strip():
-        unavailable.append(f"du: {du_res.stderr.strip()}")
+    du_msg = _storage_command_error(
+        "du",
+        du_res,
+        include_sensitive=include_sensitive,
+        inline_errors=du_inline_errors,
+        has_parsed_entries=bool(top_directories),
+    )
+    if du_msg is not None:
+        unavailable.append(du_msg)
 
     find_cmd = f"find /sdcard -type f -size +{min_large_mb}M"
     find_res = runner.shell(find_cmd, serial=serial)
-    large_files, inline_find_errors = _parse_find_output(
+    large_files, find_inline_errors = _parse_find_output(
         find_res.stdout, include_sensitive=include_sensitive
     )
-    find_err = _command_failure_reason(find_res)
-    if find_err is not None:
-        unavailable.append(f"find: {find_err}")
-    elif find_res.stderr.strip():
-        unavailable.append(f"find: {find_res.stderr.strip()}")
-    elif inline_find_errors:
-        unavailable.append(f"find: {'; '.join(inline_find_errors)}")
+    find_msg = _storage_command_error(
+        "find",
+        find_res,
+        include_sensitive=include_sensitive,
+        inline_errors=find_inline_errors,
+        has_parsed_entries=bool(large_files),
+    )
+    if find_msg is not None:
+        unavailable.append(find_msg)
 
     return StorageReport(
         partitions=partitions,

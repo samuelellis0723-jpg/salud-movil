@@ -305,6 +305,84 @@ class TestInspectStorage(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     inspect_storage(runner, "SERIAL12345678", min_large_mb=bad_mb)  # type: ignore[arg-type]
 
+    def test_inspect_storage_partial_failure_does_not_leak_personal_paths_in_unavailable(
+        self,
+    ) -> None:
+        runner = _FakeAdbRunner(
+            responses={
+                "df -k /data /storage/emulated": AdbResult(
+                    returncode=1,
+                    stdout="/dev/block/dm-52 1000 500 500 50% /data\n",
+                    stderr="df: /storage/emulated: Permission denied",
+                ),
+                "du -sk /sdcard/*": AdbResult(
+                    returncode=1,
+                    stdout="980000\t/sdcard/Download/secreto_personal.zip\n",
+                    stderr="du: /sdcard/Android/data: Permission denied",
+                ),
+                "find /sdcard -type f -size +50M": AdbResult(
+                    returncode=1,
+                    stdout="/sdcard/DCIM/Camera/vacaciones_juan_2026.mp4\n",
+                    stderr=(
+                        "find: /sdcard/Android/data: Permission denied\n"
+                        "find: /sdcard/Documents/contrato_confidencial.pdf: Permission denied"
+                    ),
+                ),
+            }
+        )
+
+        report = inspect_storage(runner, "SERIAL12345678", include_sensitive=False)
+        self.assertEqual(
+            report.large_files,
+            [{"path": "/sdcard/DCIM/Camera/<archivo-oculto>.mp4"}],
+        )
+        self.assertEqual(
+            report.top_directories,
+            [
+                {
+                    "path": "/sdcard/Download/<archivo-oculto>.zip",
+                    "size_kb": 980000,
+                    "size_mb": 957.0,
+                }
+            ],
+        )
+        self.assertEqual(len(report.unavailable), 3)
+        joined_unavailable = "\n".join(report.unavailable)
+        self.assertNotIn("vacaciones_juan_2026", joined_unavailable)
+        self.assertNotIn("secreto_personal", joined_unavailable)
+        self.assertNotIn("contrato_confidencial", joined_unavailable)
+        self.assertIn("/sdcard/Documents/<archivo-oculto>.pdf", joined_unavailable)
+
+    def test_inspect_storage_preserves_distinct_masked_large_files_with_same_extension(
+        self,
+    ) -> None:
+        runner = _FakeAdbRunner(
+            responses={
+                "df -k /data /storage/emulated": AdbResult(0, "", ""),
+                "du -sk /sdcard/*": AdbResult(0, "", ""),
+                "find /sdcard -type f -size +50M": AdbResult(
+                    returncode=0,
+                    stdout="\n".join(
+                        [
+                            "/sdcard/DCIM/Camera/vid1.mp4",
+                            "/sdcard/DCIM/Camera/vid2.mp4",
+                            "/sdcard/DCIM/Camera/vid1.mp4",
+                        ]
+                    ),
+                    stderr="",
+                ),
+            }
+        )
+
+        report = inspect_storage(runner, "SERIAL12345678", include_sensitive=False)
+        self.assertEqual(
+            report.large_files,
+            [
+                {"path": "/sdcard/DCIM/Camera/<archivo-oculto>.mp4"},
+                {"path": "/sdcard/DCIM/Camera/<archivo-oculto>.mp4"},
+            ],
+        )
+
 
 class TestInspectProcesses(unittest.TestCase):
     def test_inspect_processes_parses_meminfo_and_top_gracefully(self) -> None:
