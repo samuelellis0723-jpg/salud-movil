@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "redmi-ai"
+version = "0.1.0"
+description = "Modular ADB diagnostic and reversible control CLI for Android and HyperOS devices"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+redmi-ai = "redmi_ai.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["redmi_ai*"]
