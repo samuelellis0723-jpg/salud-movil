@@ -342,6 +342,54 @@ class TestInspectPackage(unittest.TestCase):
         self.assertEqual(info["notes"], KNOWN_AD_PACKAGES["com.miui.msa.global"])
         self.assertIsNone(info["unavailable"])
 
+    def test_inspect_package_ignores_hidden_system_packages_block(self) -> None:
+        dumpsys_output = "\n".join(
+            [
+                "Packages:",
+                "  Package [com.miui.msa.global] (active123):",
+                "    versionName=14.2.0",
+                "    firstInstallTime=2025-02-01 10:00:00",
+                "    installerPackageName=com.xiaomi.mipicks",
+                "    User 0: ceDataInode=100 installed=true enabled=3",
+                "    requested permissions:",
+                "      android.permission.INTERNET",
+                "    install permissions:",
+                "      android.permission.INTERNET: granted=true",
+                "Hidden system packages:",
+                "  Package [com.miui.msa.global] (factory000):",
+                "    versionName=1.0.0-factory",
+                "    firstInstallTime=2023-01-01 00:00:00",
+                "    installerPackageName=null",
+                "    User 0: ceDataInode=0 installed=true enabled=0",
+                "      runtime permissions:",
+                "        android.permission.ACCESS_FINE_LOCATION: granted=false, flags=[ SYSTEM_FIXED ]",
+                "    requested permissions:",
+                "      android.permission.INTERNET",
+                "      android.permission.READ_PHONE_STATE",
+                "      android.permission.ACCESS_FINE_LOCATION",
+                "    install permissions:",
+                "      android.permission.READ_PHONE_STATE: granted=true",
+            ]
+        )
+        runner = _FakeAdbRunner(
+            responses={
+                "dumpsys package com.miui.msa.global": AdbResult(0, dumpsys_output, "")
+            }
+        )
+
+        info = inspect_package(runner, "SERIAL12345678", "com.miui.msa.global")
+
+        self.assertEqual(info["versionName"], "14.2.0")
+        self.assertEqual(info["firstInstallTime"], "2025-02-01 10:00:00")
+        self.assertEqual(info["installer"], "com.xiaomi.mipicks")
+        self.assertIs(info["enabled"], False)
+        perms = info["permissions"]
+        self.assertEqual(perms["requested"], ["android.permission.INTERNET"])
+        self.assertEqual(perms["granted"], ["android.permission.INTERNET"])
+        self.assertEqual(perms["denied"], [])
+        self.assertEqual(perms["requested_count"], 1)
+        self.assertEqual(perms["granted_count"], 1)
+
     def test_inspect_package_validates_package_identifier(self) -> None:
         runner = _FakeAdbRunner(responses={})
         invalid_names = [

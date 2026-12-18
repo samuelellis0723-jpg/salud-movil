@@ -271,6 +271,7 @@ def inspect_package(
     current_user: str | None = None
     active_section: str | None = None
     section_indent = -1
+    hidden_indent: int | None = None
 
     for raw_line in stdout.splitlines():
         stripped = raw_line.strip()
@@ -278,6 +279,19 @@ def inspect_package(
             continue
 
         indent = len(raw_line) - len(raw_line.lstrip())
+        lowered = stripped.lower()
+
+        if hidden_indent is not None:
+            if indent > hidden_indent:
+                continue
+            hidden_indent = None
+
+        if lowered == "hidden system packages:":
+            active_section = None
+            section_indent = -1
+            hidden_indent = indent
+            continue
+
         if active_section is not None and indent <= section_indent:
             active_section = None
             section_indent = -1
@@ -306,7 +320,6 @@ def inspect_package(
                     denied_set.add(perm_name)
             continue
 
-        lowered = stripped.lower()
         if lowered == "requested permissions:":
             active_section = "requested"
             section_indent = indent
