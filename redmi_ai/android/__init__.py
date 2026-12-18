@@ -17,6 +17,9 @@ from redmi_ai.android.packages import (
     inspect_package,
     list_packages,
 )
+from redmi_ai.android.permissions import PermissionAudit, inspect_permissions
+from redmi_ai.android.processes import ProcessReport, inspect_processes
+from redmi_ai.android.storage import StorageReport, inspect_storage
 
 __all__ = [
     "AdbDevice",
@@ -27,8 +30,14 @@ __all__ = [
     "DeviceInfo",
     "KNOWN_AD_PACKAGES",
     "PackageRecord",
+    "PermissionAudit",
+    "ProcessReport",
+    "StorageReport",
     "collect_device_info",
     "inspect_package",
+    "inspect_permissions",
+    "inspect_processes",
+    "inspect_storage",
     "list_packages",
     "parse_adb_devices",
     "redact_serial",
