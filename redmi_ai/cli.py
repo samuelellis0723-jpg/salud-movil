@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import errno
 import json
+import os
 import sys
+import webbrowser
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -82,10 +86,10 @@ def _add_controlled_action_args(subparser: argparse.ArgumentParser) -> None:
     )
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(prog: str = "redmi-ai") -> argparse.ArgumentParser:
     global_parent = _build_global_parent_parser()
     parser = argparse.ArgumentParser(
-        prog="redmi-ai",
+        prog=prog,
         parents=[global_parent],
         description=(
             "CLI modular de diagnóstico e investigación de publicidad en "
@@ -236,6 +240,43 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Nombre del permiso Android a revocar (p. ej. android.permission.CAMERA).",
     )
     _add_controlled_action_args(perm_revoke_parser)
+
+    ui_parser = subparsers.add_parser(
+        "ui",
+        parents=[global_parent],
+        help="Iniciar el Cockpit Web Local de SaludMovil en 127.0.0.1.",
+    )
+    ui_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Dirección local de escucha (solo se permite 127.0.0.1).",
+    )
+    ui_parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help=(
+            "Puerto HTTP/WebSocket local (por defecto: 8765 con salto automático "
+            "si está ocupado; 0 para aleatorio)."
+        ),
+    )
+    ui_parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="No abrir automáticamente el navegador web al iniciar.",
+    )
+    ui_parser.add_argument(
+        "--logs-dir",
+        type=Path,
+        default=Path("logs"),
+        help="Directorio para guardar la bitácora de auditoría (por defecto: logs/).",
+    )
+    ui_parser.add_argument(
+        "--interval",
+        type=float,
+        default=4.0,
+        help="Intervalo de refresco de telemetría en vivo en segundos (por defecto: 4.0).",
+    )
 
     return parser
 
@@ -786,6 +827,130 @@ def _handle_permission(
     return _emit_controlled_action_result(result, as_json=as_json)
 
 
+def _default_session_path() -> Path:
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    return cache_home / "saludmovil" / "session.json"
+
+
+def _write_session_file(session_path: Path, *, pid: int, port: int, url: str) -> None:
+    session_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"pid": pid, "port": port, "url": url}
+    session_path.write_text(json.dumps(payload), encoding="utf-8")
+    os.chmod(session_path, 0o600)
+
+
+def _remove_session_file(session_path: Path, *, pid: int) -> None:
+    if not session_path.exists():
+        return
+    try:
+        data = json.loads(session_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = None
+    if isinstance(data, dict) and data.get("pid") != pid:
+        return
+    try:
+        session_path.unlink()
+    except OSError:
+        pass
+
+
+async def _start_ui_server_with_fallback(
+    *,
+    runner: AdbRunner,
+    host: str,
+    requested_port: int | None,
+    logs_dir: Path,
+    include_sensitive: bool,
+    telemetry_interval: float,
+    candidate_ports: tuple[int, ...] = (8765, 8766, 8767, 8768, 8769, 8770, 0),
+):
+    from redmi_ai.web.server import SaludMovilServer
+
+    ports = (requested_port,) if requested_port is not None else candidate_ports
+    last_err: OSError | None = None
+    for port_try in ports:
+        server = SaludMovilServer(
+            runner=runner,
+            host=host,
+            port=port_try,
+            logs_dir=logs_dir,
+            include_sensitive=include_sensitive,
+            telemetry_interval=telemetry_interval,
+        )
+        try:
+            await server.start()
+            return server
+        except OSError as exc:
+            await server.stop()
+            if exc.errno == errno.EADDRINUSE:
+                last_err = exc
+                continue
+            raise
+    assert last_err is not None
+    raise last_err
+
+
+def _handle_ui(
+    runner: AdbRunner,
+    args: argparse.Namespace,
+    *,
+    requested_serial: str | None,
+    as_json: bool,
+    include_sensitive: bool,
+) -> int:
+    del requested_serial, as_json
+
+    if args.host != "127.0.0.1":
+        raise ValueError(
+            f"SaludMovil solo puede escuchar en '127.0.0.1' por seguridad (recibido: {args.host!r})."
+        )
+    if args.port is not None and (
+        isinstance(args.port, bool) or args.port < 0 or args.port > 65535
+    ):
+        raise ValueError(f"Puerto inválido: {args.port!r}")
+    interval = _validate_positive_number(args.interval, "interval")
+
+    async def _serve() -> int:
+        try:
+            server = await _start_ui_server_with_fallback(
+                runner=runner,
+                host=args.host,
+                requested_port=args.port,
+                logs_dir=args.logs_dir,
+                include_sensitive=include_sensitive,
+                telemetry_interval=interval,
+            )
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE and args.port is not None:
+                print(
+                    f"El puerto {args.port} ya está en uso en 127.0.0.1. "
+                    "Ejecuta sin '--port' o usa '--port 0' para elegir un puerto libre automáticamente.",
+                    file=sys.stderr,
+                )
+                return 1
+            raise
+
+        session_path = _default_session_path()
+        pid = os.getpid()
+        _write_session_file(session_path, pid=pid, port=server.port, url=server.url)
+        if args.port is None and server.port != 8765:
+            print(
+                f"Aviso: el puerto 8765 está ocupado; iniciando en el puerto libre {server.port}."
+            )
+        print(f"SaludMovil Cockpit iniciado en: {server.url}")
+        print("Presiona Ctrl+C para detener el servidor local.")
+        if not args.no_browser:
+            webbrowser.open(server.url)
+        try:
+            await asyncio.Future()
+        finally:
+            _remove_session_file(session_path, pid=pid)
+            await server.stop()
+        return 0
+
+    return asyncio.run(_serve())
+
+
 _COMMAND_HANDLERS: dict[str, Callable[..., int]] = {
     "status": _handle_status,
     "inspect": _handle_inspect,
@@ -797,12 +962,18 @@ _COMMAND_HANDLERS: dict[str, Callable[..., int]] = {
     "report": _handle_report,
     "app": _handle_app,
     "permission": _handle_permission,
+    "ui": _handle_ui,
 }
 
 
-def main(argv: list[str] | None = None, runner: AdbRunner | None = None) -> int:
-    """CLI entrypoint for `redmi-ai` and `python3 -m redmi_ai`."""
-    parser = _build_parser()
+def main(
+    argv: list[str] | None = None,
+    runner: AdbRunner | None = None,
+    *,
+    prog: str = "redmi-ai",
+) -> int:
+    """CLI entrypoint for `redmi-ai`, `saludmovil`, and `python3 -m redmi_ai`."""
+    parser = _build_parser(prog=prog)
     args = parser.parse_args(argv)
 
     command = getattr(args, "command", None)

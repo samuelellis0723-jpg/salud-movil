@@ -15,6 +15,10 @@ dev = ["pytest"]
 
 [project.scripts]
 redmi-ai = "redmi_ai.cli:main"
+saludmovil = "saludmovil:main"
 
 [tool.setuptools.packages.find]
-include = ["redmi_ai*"]
+include = ["redmi_ai*", "saludmovil*"]
+
+[tool.setuptools.package-data]
+"redmi_ai.web" = ["static/*", "static/vendor/*"]
