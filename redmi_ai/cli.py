@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import errno
 import json
+import os
 import sys
 import webbrowser
 from dataclasses import asdict
@@ -826,6 +827,33 @@ def _handle_permission(
     return _emit_controlled_action_result(result, as_json=as_json)
 
 
+def _default_session_path() -> Path:
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    return cache_home / "saludmovil" / "session.json"
+
+
+def _write_session_file(session_path: Path, *, pid: int, port: int, url: str) -> None:
+    session_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"pid": pid, "port": port, "url": url}
+    session_path.write_text(json.dumps(payload), encoding="utf-8")
+    os.chmod(session_path, 0o600)
+
+
+def _remove_session_file(session_path: Path, *, pid: int) -> None:
+    if not session_path.exists():
+        return
+    try:
+        data = json.loads(session_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = None
+    if isinstance(data, dict) and data.get("pid") != pid:
+        return
+    try:
+        session_path.unlink()
+    except OSError:
+        pass
+
+
 async def _start_ui_server_with_fallback(
     *,
     runner: AdbRunner,
@@ -902,6 +930,9 @@ def _handle_ui(
                 return 1
             raise
 
+        session_path = _default_session_path()
+        pid = os.getpid()
+        _write_session_file(session_path, pid=pid, port=server.port, url=server.url)
         if args.port is None and server.port != 8765:
             print(
                 f"Aviso: el puerto 8765 está ocupado; iniciando en el puerto libre {server.port}."
@@ -913,6 +944,7 @@ def _handle_ui(
         try:
             await asyncio.Future()
         finally:
+            _remove_session_file(session_path, pid=pid)
             await server.stop()
         return 0
 

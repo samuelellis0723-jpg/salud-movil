@@ -1,376 +1,627 @@
-/* SaludMovil Cockpit Main Application Logic */
+/* SaludMovil Web Cockpit Application (7-View Stitch Edition) */
 (() => {
   "use strict";
 
   const tokenMeta = document.querySelector('meta[name="saludmovil-token"]');
   const TOKEN = tokenMeta ? tokenMeta.getAttribute("content") || "" : "";
 
-  if (window.location.search.includes("token=")) {
-    window.history.replaceState({}, document.title, window.location.pathname);
-  }
+  const VIEW_META = {
+    dashboard: ["Dashboard", "Telemetría en vivo y estado general del dispositivo"],
+    optimizer: ["Optimizador", "Gestión controlada de paquetes, RAM/CPU y permisos"],
+    ads: ["Anuncios", "Investigación multi-señal y vigilancia en tiempo real"],
+    installer: ["Instalador APK", "Instalación local o desde GitHub Releases vía ADB"],
+    history: ["Historial", "Bitácora auditable con reversión en un clic"],
+    terminal: ["Terminal IA", "Sesión PTY real con ANDROID_SERIAL heredado"],
+    settings: ["Ajustes", "Tema, intervalo de telemetría y accesos rápidos"],
+  };
+
+  const ARC_LENGTH = 188.5;
 
   const state = {
+    activeView: "dashboard",
     deviceId: null,
     devices: [],
     inspection: null,
     optimizer: [],
-    cpuHistory: [],
+    telemetry: null,
+    history: [],
+    optFilter: "all",
+    optQuery: "",
+    adsConfidence: "all",
+    historyFilter: "all",
+    historyQuery: "",
+    selectedApkFile: null,
+    githubPreviewUrl: null,
     telemetryWs: null,
-    watchWs: null,
+    adsWatchWs: null,
+    adsWatching: false,
+    terminalManager: null,
   };
 
-  const els = {
-    deviceSelect: document.getElementById("device-select"),
-    connBadge: document.getElementById("conn-badge"),
-    statusBanner: document.getElementById("status-banner"),
-    workspace: document.getElementById("workspace"),
-    terminalDrawer: document.getElementById("terminal-drawer"),
-    deviceMeta: document.getElementById("device-meta"),
-    batBadge: document.getElementById("bat-badge"),
-    batBar: document.getElementById("bat-bar"),
-    batDetail: document.getElementById("bat-detail"),
-    ramBadge: document.getElementById("ram-badge"),
-    ramBar: document.getElementById("ram-bar"),
-    ramDetail: document.getElementById("ram-detail"),
-    zramBar: document.getElementById("zram-bar"),
-    zramDetail: document.getElementById("zram-detail"),
-    cpuBadge: document.getElementById("cpu-badge"),
-    cpuSparkline: document.getElementById("cpu-sparkline"),
-    cpuDetail: document.getElementById("cpu-detail"),
-    topCpuBody: document.getElementById("top-cpu-body"),
-    storagePartitions: document.getElementById("storage-partitions"),
-    storageUnavailable: document.getElementById("storage-unavailable"),
-    optSearch: document.getElementById("opt-search"),
-    optFilter: document.getElementById("opt-filter"),
-    optimizerBody: document.getElementById("optimizer-body"),
-    adsFindingsBody: document.getElementById("ads-findings-body"),
-    watchEvents: document.getElementById("watch-events"),
-    btnWatchStart: document.getElementById("btn-watch-start"),
-    btnWatchStop: document.getElementById("btn-watch-stop"),
-    historyBody: document.getElementById("history-body"),
-    confirmDialog: document.getElementById("confirm-dialog"),
-    confirmTitle: document.getElementById("confirm-title"),
-    confirmWarning: document.getElementById("confirm-warning"),
-    confirmTarget: document.getElementById("confirm-target"),
-    confirmChanges: document.getElementById("confirm-changes"),
-    confirmRisk: document.getElementById("confirm-risk"),
-    confirmCommand: document.getElementById("confirm-command"),
-    confirmRollback: document.getElementById("confirm-rollback"),
-  };
+  const $ = (id) => document.getElementById(id);
 
-  function showBanner(msg) {
-    if (!msg) {
-      els.statusBanner.hidden = true;
-      els.statusBanner.textContent = "";
-      return;
-    }
-    els.statusBanner.textContent = msg;
-    els.statusBanner.hidden = false;
+  function showToast(message, kind = "info") {
+    const container = $("toast-container");
+    if (!container) return;
+    const item = document.createElement("div");
+    item.className = `toast${kind === "error" ? " is-error" : kind === "success" ? " is-success" : ""}`;
+    item.textContent = message;
+    container.appendChild(item);
+    setTimeout(() => item.remove(), 4500);
   }
 
-  async function apiFetch(path, options = {}) {
-    const headers = new Headers(options.headers || {});
-    headers.set("X-SaludMovil-Token", TOKEN);
-    if (options.body && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/json");
+  async function apiFetch(url, options = {}) {
+    const headers = Object.assign({}, options.headers || {}, {
+      "X-SaludMovil-Token": TOKEN,
+    });
+    if (options.body && typeof options.body === "string" && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
     }
-    const resp = await fetch(path, { ...options, headers });
+    const resp = await fetch(url, Object.assign({}, options, { headers }));
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      throw new Error(data.error || data.message || `Error HTTP ${resp.status}`);
+      throw new Error(data.error || `Error HTTP ${resp.status}`);
     }
     return data;
   }
 
-  function openConfirmModal(details) {
-    return new Promise((resolve) => {
-      els.confirmTitle.textContent = details.title || "Confirmar acción";
-      els.confirmTarget.textContent = details.target || "--";
-      els.confirmChanges.textContent = details.what_changes || "--";
-      els.confirmRisk.textContent = details.risk || "Bajo";
-      els.confirmCommand.textContent = details.command || "--";
-      els.confirmRollback.textContent = details.rollback_command || "No reversible automáticamente";
-
-      if (details.warning) {
-        els.confirmWarning.textContent = details.warning;
-        els.confirmWarning.className = details.reinforced_warning ? "warn-box danger" : "warn-box";
-        els.confirmWarning.hidden = false;
-      } else {
-        els.confirmWarning.hidden = true;
-        els.confirmWarning.textContent = "";
-      }
-
-      const onClose = () => {
-        els.confirmDialog.removeEventListener("close", onClose);
-        const choice = els.confirmDialog.returnValue;
-        els.confirmDialog.returnValue = "";
-        resolve(choice === "confirm");
-      };
-      els.confirmDialog.addEventListener("close", onClose);
-      els.confirmDialog.showModal();
-    });
+  function makeBadge(text, variant = "info") {
+    const span = document.createElement("span");
+    span.className = `badge badge-${variant}`;
+    span.textContent = text;
+    return span;
   }
 
-  function setupTabs() {
-    const tabs = Array.from(document.querySelectorAll('.tablist [role="tab"]'));
-    const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
-    tabs.forEach((tab) => {
-      tab.addEventListener("click", () => {
-        tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
-        const targetId = tab.id.replace("tab-", "panel-");
-        panels.forEach((p) => {
-          p.hidden = p.id !== targetId;
-        });
-      });
-    });
+  function makeBtn(label, className, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = className;
+    btn.textContent = label;
+    btn.addEventListener("click", onClick);
+    return btn;
   }
 
-  function renderDevices(devices) {
-    state.devices = devices || [];
-    const options = [];
-    for (const d of state.devices) {
-      const opt = document.createElement("option");
-      opt.value = d.device_id;
-      opt.textContent = `${d.model || "Android"} (${d.serial}) [${d.state}]`;
-      options.push(opt);
-    }
-    if (options.length === 0) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "Sin dispositivos USB detectados";
-      options.push(opt);
-    }
-    els.deviceSelect.replaceChildren(...options);
-
-    const authorized = state.devices.filter((d) => d.state === "device");
-    if (authorized.length > 0) {
-      if (!state.deviceId || !authorized.some((d) => d.device_id === state.deviceId)) {
-        state.deviceId = authorized[0].device_id;
-      }
-      els.deviceSelect.value = state.deviceId;
-      els.connBadge.textContent = "Conectado";
-      els.connBadge.className = "badge badge-ok";
-    } else if (state.devices.length > 0) {
-      els.connBadge.textContent = state.devices[0].state;
-      els.connBadge.className = "badge badge-warn";
+  function applyTheme(choice) {
+    const root = document.documentElement;
+    if (choice === "light" || choice === "dark") {
+      root.setAttribute("data-theme", choice);
     } else {
-      state.deviceId = null;
-      els.connBadge.textContent = "Desconectado";
-      els.connBadge.className = "badge badge-danger";
+      root.removeAttribute("data-theme");
+      choice = "system";
     }
+    try {
+      localStorage.setItem("saludmovil_theme", choice);
+    } catch (_) {}
+    document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.themeChoice === choice);
+    });
+  }
+
+  function mountTerminalInto(stageId) {
+    const stage = $(stageId);
+    const mount = $("terminal-mount");
+    if (!stage || !mount) return;
+    mount.hidden = false;
+    if (mount.parentElement !== stage) {
+      stage.appendChild(mount);
+    }
+    if (state.terminalManager) {
+      state.terminalManager.openDefaultIfEmpty();
+      requestAnimationFrame(() => state.terminalManager.fitActive());
+    }
+  }
+
+  function switchView(viewName) {
+    if (!VIEW_META[viewName]) viewName = "dashboard";
+    state.activeView = viewName;
+
+    document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.view === viewName);
+    });
+    document.querySelectorAll("[data-view-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.viewPanel !== viewName;
+    });
+
+    const [title, subtitle] = VIEW_META[viewName];
+    $("topbar-title").textContent = title;
+    $("topbar-subtitle").textContent = subtitle;
+
+    const sidebar = $("sidebar");
+    if (sidebar) sidebar.classList.remove("is-open");
+
+    if (viewName === "terminal") {
+      $("terminal-drawer").hidden = true;
+      mountTerminalInto("terminal-page-stage");
+    } else if (viewName === "history") {
+      loadHistory();
+    }
+  }
+
+  function setGauge(arcId, valueId, badgeId, percent) {
+    const clamped = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
+    const offset = ARC_LENGTH * (1 - clamped / 100);
+    const arc = $(arcId);
+    if (arc) {
+      arc.setAttribute("stroke-dashoffset", offset.toFixed(1));
+    }
+    const display = Number.isFinite(percent) ? `${Math.round(clamped)}%` : "--%";
+    if ($(valueId)) $(valueId).textContent = display;
+    if ($(badgeId)) $(badgeId).textContent = display;
   }
 
   function renderTelemetry(t) {
     if (!t) return;
-    if (typeof t.battery_level === "number") {
-      els.batBadge.textContent = `${t.battery_level}%`;
-      els.batBar.style.width = `${Math.min(100, Math.max(0, t.battery_level))}%`;
-      const tempTxt = typeof t.battery_temp_c === "number" ? ` · ${t.battery_temp_c} °C` : "";
-      els.batDetail.textContent = `${t.battery_status || "Desconocido"}${tempTxt}`;
-    }
+    state.telemetry = t;
 
-    if (typeof t.ram_used_percent === "number") {
-      els.ramBadge.textContent = `${t.ram_used_percent}%`;
-      els.ramBar.style.width = `${Math.min(100, t.ram_used_percent)}%`;
-      els.ramDetail.textContent = `${t.ram_used_mb} MB usados / ${t.ram_total_mb} MB totales (${t.ram_available_mb} MB libres)`;
-    }
+    const batPct = t.battery_level != null ? `${t.battery_level}%` : "--%";
+    const batTemp = t.battery_temp_c != null ? `${t.battery_temp_c} °C` : "-- °C";
+    const batStatus = t.battery_status ? ` · ${t.battery_status}` : "";
+    $("metric-battery").textContent = batPct;
+    $("metric-battery-sub").textContent = `${batTemp}${batStatus}`;
 
-    if (typeof t.zram_used_percent === "number") {
-      els.zramBar.style.width = `${Math.min(100, t.zram_used_percent)}%`;
-      els.zramDetail.textContent = `${t.zram_used_mb} MB usados / ${t.zram_total_mb} MB ZRAM (${t.zram_used_percent}%)`;
+    setGauge("gauge-ram-arc", "gauge-ram-value", "gauge-ram-badge", t.ram_used_percent);
+    $("gauge-ram-sub").textContent =
+      t.ram_used_mb != null && t.ram_total_mb != null
+        ? `${t.ram_used_mb} MB / ${t.ram_total_mb} MB`
+        : "RAM no disponible";
+
+    setGauge("gauge-zram-arc", "gauge-zram-value", "gauge-zram-badge", t.zram_used_percent);
+    $("gauge-zram-sub").textContent =
+      t.zram_used_mb != null && t.zram_total_mb != null
+        ? `${t.zram_used_mb} MB / ${t.zram_total_mb} MB`
+        : "ZRAM sin datos";
+
+    setGauge("gauge-cpu-arc", "gauge-cpu-value", "gauge-cpu-badge", t.cpu_usage_percent);
+    const topProc = Array.isArray(t.top_cpu) && t.top_cpu.length > 0 ? t.top_cpu[0] : null;
+    $("gauge-cpu-sub").textContent = topProc
+      ? `Top: ${topProc.process || topProc.name || "proceso"}`
+      : "Procesos activos en vivo";
+  }
+
+  function renderDevices(devices) {
+    state.devices = devices || [];
+    const select = $("device-select");
+    const opts = [];
+
+    if (state.devices.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "Sin dispositivos ADB";
+      opts.push(opt);
+      state.deviceId = null;
     } else {
-      els.zramDetail.textContent = "ZRAM no reportado";
+      for (const dev of state.devices) {
+        const opt = document.createElement("option");
+        opt.value = dev.device_id;
+        opt.textContent = `${dev.model || "Android"} (${dev.serial}) · ${dev.state}`;
+        opts.push(opt);
+      }
+      if (!state.deviceId || !state.devices.some((d) => d.device_id === state.deviceId)) {
+        const authDev = state.devices.find((d) => d.state === "device");
+        state.deviceId = authDev ? authDev.device_id : state.devices[0].device_id;
+      }
+    }
+    select.replaceChildren(...opts);
+    if (state.deviceId) {
+      select.value = state.deviceId;
     }
 
-    if (typeof t.cpu_usage_percent === "number") {
-      els.cpuBadge.textContent = `${t.cpu_usage_percent}%`;
-      state.cpuHistory.push(t.cpu_usage_percent);
-      if (state.cpuHistory.length > 30) state.cpuHistory.shift();
-      renderCpuSparkline();
-    }
-
-    const rows = [];
-    for (const proc of t.top_cpu || []) {
-      const tr = document.createElement("tr");
-      const tdName = document.createElement("td");
-      tdName.textContent = proc.process || "--";
-      const tdPid = document.createElement("td");
-      tdPid.textContent = proc.pid != null ? String(proc.pid) : "--";
-      const tdCpu = document.createElement("td");
-      tdCpu.textContent = `${proc.cpu_percent ?? "--"}%`;
-      const tdMem = document.createElement("td");
-      tdMem.textContent = `${proc.mem_percent ?? "--"}%`;
-      tr.append(tdName, tdPid, tdCpu, tdMem);
-      rows.push(tr);
-    }
-    els.topCpuBody.replaceChildren(...rows);
-  }
-
-  function renderCpuSparkline() {
-    const svg = els.cpuSparkline;
-    const pts = state.cpuHistory;
-    if (pts.length === 0) return;
-    const w = 240;
-    const h = 56;
-    const step = pts.length > 1 ? w / (pts.length - 1) : w;
-    const coords = pts.map((v, i) => `${(i * step).toFixed(1)},${(h - (Math.min(100, Math.max(0, v)) / 100) * (h - 6) - 3).toFixed(1)}`);
-    const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    poly.setAttribute("fill", "none");
-    poly.setAttribute("stroke", "currentColor");
-    poly.setAttribute("stroke-width", "2");
-    poly.setAttribute("points", coords.join(" "));
-    svg.style.color = "var(--accent)";
-    svg.replaceChildren(poly);
-  }
-
-  function renderInspection(data) {
-    state.inspection = data;
-    const dev = data.device || {};
-    const kvPairs = [
-      ["Modelo", `${dev.manufacturer || ""} ${dev.model || ""} (${dev.device || ""})`.trim()],
-      ["Sistema", `${dev.os_flavor || "Android"} ${dev.os_version || dev.android_version || ""} (SDK ${dev.sdk_int || "?"})`],
-      ["Hardware", dev.hardware || "--"],
-      ["Serial", data.serial || "--"],
-    ];
-    const dlNodes = [];
-    for (const [k, v] of kvPairs) {
-      const dt = document.createElement("dt");
-      dt.textContent = k;
-      const dd = document.createElement("dd");
-      dd.textContent = v || "--";
-      dlNodes.push(dt, dd);
-    }
-    els.deviceMeta.replaceChildren(...dlNodes);
-
-    const stor = data.storage || {};
-    const partNodes = [];
-    for (const p of stor.partitions || []) {
-      const dt = document.createElement("dt");
-      dt.textContent = p.mountpoint || p.filesystem || "Partición";
-      const dd = document.createElement("dd");
-      dd.textContent = `${p.used_mb} / ${p.total_mb} MB (${p.use_percent}%)`;
-      partNodes.push(dt, dd);
-    }
-    els.storagePartitions.replaceChildren(...partNodes);
-
-    const unavail = stor.unavailable || [];
-    if (unavail.length > 0) {
-      els.storageUnavailable.textContent = `Degradación controlada: ${unavail.join(" | ")}`;
-      els.storageUnavailable.hidden = false;
+    const active = state.devices.find((d) => d.device_id === state.deviceId) || null;
+    const dot = $("sidebar-status-dot");
+    if (active && active.state === "device") {
+      dot.classList.add("is-online");
+      $("sidebar-device-state").textContent = "Conectado";
+      $("sidebar-device-model").textContent = active.model || "Android";
+      $("sidebar-device-meta").textContent = `Serial: ${active.serial}`;
+      $("hero-device-name").textContent = active.model || "Dispositivo Android";
+      $("hero-device-meta").textContent = `Serial ${active.serial} · Estado: ${active.state}`;
+      if (state.terminalManager) state.terminalManager.setSerialDisplay(active.serial);
     } else {
-      els.storageUnavailable.hidden = true;
+      dot.classList.remove("is-online");
+      $("sidebar-device-state").textContent = active ? active.state : "Sin dispositivo";
+      $("sidebar-device-model").textContent = active ? active.model || "Pendiente" : "Conecta un Android por USB";
+      $("sidebar-device-meta").textContent = "Depuración USB requerida";
+      $("hero-device-name").textContent = active ? `${active.model || "Dispositivo"} (${active.state})` : "Esperando dispositivo ADB…";
+      $("hero-device-meta").textContent = "Conecta tu teléfono con Depuración USB activada o pulsa Re-escanear.";
+      if (state.terminalManager) state.terminalManager.setSerialDisplay("—");
     }
-
-    renderAdsFindings((data.ads && data.ads.findings) || []);
   }
 
-  function renderAdsFindings(findings) {
-    const rows = [];
-    for (const f of findings) {
-      const tr = document.createElement("tr");
-      const tdPkg = document.createElement("td");
-      tdPkg.textContent = f.package || "--";
-      const tdConf = document.createElement("td");
-      tdConf.textContent = f.confidence || "--";
-      const tdOrg = document.createElement("td");
-      tdOrg.textContent = f.origin || "--";
-      const tdEv = document.createElement("td");
-      tdEv.textContent = (f.evidence || []).join(" ");
-      const tdRec = document.createElement("td");
-      tdRec.textContent = f.recommended_action || "--";
-      tr.append(tdPkg, tdConf, tdOrg, tdEv, tdRec);
-      rows.push(tr);
+  function buildActionButtons(item) {
+    const wrap = document.createElement("div");
+    wrap.className = "action-btn-row";
+    if (item.is_protected) {
+      wrap.appendChild(makeBadge("Protegido", "info"));
+      return wrap;
     }
-    els.adsFindingsBody.replaceChildren(...rows);
+    const actions = Array.isArray(item.allowed_actions) ? item.allowed_actions : [];
+    if (actions.includes("disable")) {
+      wrap.appendChild(
+        makeBtn("Deshabilitar", "btn btn-secondary btn-sm", () =>
+          previewAndRunAction("disable", item.package)
+        )
+      );
+    }
+    if (actions.includes("enable")) {
+      wrap.appendChild(
+        makeBtn("Habilitar", "btn btn-emerald btn-sm", () =>
+          previewAndRunAction("enable", item.package)
+        )
+      );
+    }
+    if (actions.includes("uninstall_user")) {
+      wrap.appendChild(
+        makeBtn("Desinstalar", "btn btn-danger btn-sm", () =>
+          previewAndRunAction("uninstall_user", item.package)
+        )
+      );
+    }
+    if (actions.includes("uninstall_system")) {
+      wrap.appendChild(
+        makeBtn("Quitar (user 0)", "btn btn-danger btn-sm", () =>
+          previewAndRunAction("uninstall_system", item.package)
+        )
+      );
+    }
+    return wrap;
   }
 
-  function renderOptimizer() {
-    const q = (els.optSearch.value || "").trim().toLowerCase();
-    const filter = els.optFilter.value;
-    const rows = [];
-
-    for (const item of state.optimizer) {
-      if (q && !item.package.toLowerCase().includes(q)) continue;
-      if (filter === "ads" && !item.known_ad_related && !item.ad_confidence) continue;
-      if (filter === "heavy" && item.ram_mb < 50 && item.cpu_percent < 5) continue;
-      if (filter === "user" && item.is_system) continue;
-      if (filter === "system" && !item.is_system) continue;
-
+  function renderDashboardTopAndStorage() {
+    const tbody = $("dashboard-top-table");
+    const topItems = (state.optimizer || []).slice(0, 6);
+    if (topItems.length === 0) {
       const tr = document.createElement("tr");
-      const tdPkg = document.createElement("td");
-      tdPkg.textContent = item.package;
-      const tdType = document.createElement("td");
-      tdType.textContent = item.is_system ? "Sistema" : "Usuario";
-      const tdRam = document.createElement("td");
-      tdRam.textContent = String(item.ram_mb || 0);
-      const tdCpu = document.createElement("td");
-      tdCpu.textContent = `${item.cpu_percent || 0}%`;
-      const tdSignals = document.createElement("td");
-      const sigs = [];
-      if (item.known_ad_related) sigs.push("Adware conocido");
-      if (item.ad_confidence) sigs.push(`Confianza ${item.ad_confidence}`);
-      if (item.has_overlay) sigs.push("Superposición");
-      tdSignals.textContent = sigs.join(" · ") || "Normal";
+      const td = document.createElement("td");
+      td.colSpan = 4;
+      td.className = "empty-cell";
+      td.textContent = "Sin datos de paquetes aún.";
+      tr.appendChild(td);
+      tbody.replaceChildren(tr);
+    } else {
+      const rows = topItems.map((item) => {
+        const tr = document.createElement("tr");
+        const tdPkg = document.createElement("td");
+        const spanPkg = document.createElement("span");
+        spanPkg.className = "pkg-name";
+        spanPkg.textContent = item.package;
+        tdPkg.appendChild(spanPkg);
 
-      const tdAct = document.createElement("td");
-      if (item.is_protected) {
-        const badge = document.createElement("span");
-        badge.className = "badge badge-warn";
-        badge.textContent = "Protegido";
-        tdAct.appendChild(badge);
-      } else {
-        const wrap = document.createElement("div");
-        wrap.className = "btn-row";
-        wrap.style.marginTop = "0";
-        const actionLabels = {
-          disable: "Deshabilitar",
-          enable: "Habilitar",
-          revoke_overlay: "Revocar overlay",
-          revoke_permission: "Revocar permiso",
-          uninstall_user: "Desinstalar",
-          uninstall_system_user0: "Desinstalar (user 0)",
-        };
-        for (const act of item.allowed_actions || []) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = act.startsWith("uninstall") ? "btn btn-sm btn-danger" : "btn btn-sm";
-          btn.textContent = actionLabels[act] || act;
-          btn.addEventListener("click", () => handleOptimizerAction(act, item));
-          wrap.appendChild(btn);
+        const tdRes = document.createElement("td");
+        tdRes.textContent = `${item.ram_mb ?? 0} MB · ${item.cpu_percent ?? 0}%`;
+
+        const tdSig = document.createElement("td");
+        if (item.known_ad_related) {
+          tdSig.appendChild(makeBadge(`Ad: ${item.ad_confidence || "Sí"}`, "warn"));
+        } else if (item.has_overlay) {
+          tdSig.appendChild(makeBadge("Overlay", "warn"));
+        } else {
+          tdSig.appendChild(makeBadge(item.is_system ? "Sistema" : "Usuario", "info"));
         }
-        tdAct.appendChild(wrap);
+
+        const tdAct = document.createElement("td");
+        tdAct.appendChild(buildActionButtons(item));
+
+        tr.append(tdPkg, tdRes, tdSig, tdAct);
+        return tr;
+      });
+      tbody.replaceChildren(...rows);
+    }
+
+    const storageHost = $("dashboard-storage-list");
+    const partitions = state.inspection?.storage?.partitions || [];
+    if (partitions.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-cell";
+      empty.textContent = "Sin datos de almacenamiento disponibles.";
+      storageHost.replaceChildren(empty);
+    } else {
+      const cards = partitions.slice(0, 4).map((p) => {
+        const card = document.createElement("div");
+        card.className = "list-card";
+        const left = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = p.mount || p.filesystem || "Partición";
+        const sub = document.createElement("div");
+        sub.className = "muted-text";
+        sub.textContent = `${p.used || "?"} usado de ${p.size || "?"}`;
+        left.append(title, sub);
+        const badge = makeBadge(p.use_percent || "OK", "info");
+        card.append(left, badge);
+        return card;
+      });
+      storageHost.replaceChildren(...cards);
+    }
+  }
+
+  function renderOptimizerTable() {
+    const tbody = $("optimizer-table");
+    const q = state.optQuery.trim().toLowerCase();
+    const filtered = (state.optimizer || []).filter((item) => {
+      if (q && !String(item.package || "").toLowerCase().includes(q)) return false;
+      if (state.optFilter === "ads") return Boolean(item.known_ad_related || item.has_overlay);
+      if (state.optFilter === "heavy") return (item.ram_mb || 0) >= 40 || (item.cpu_percent || 0) >= 5;
+      if (state.optFilter === "user") return !item.is_system;
+      if (state.optFilter === "disabled") return !item.is_enabled;
+      return true;
+    });
+
+    $("optimizer-count").textContent = `${filtered.length} paquetes`;
+
+    if (filtered.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.className = "empty-cell";
+      td.textContent = "No hay paquetes que coincidan con el filtro actual.";
+      tr.appendChild(td);
+      tbody.replaceChildren(tr);
+      return;
+    }
+
+    const rows = filtered.map((item) => {
+      const tr = document.createElement("tr");
+
+      const tdPkg = document.createElement("td");
+      const pkg = document.createElement("div");
+      pkg.className = "pkg-name";
+      pkg.textContent = item.package;
+      tdPkg.appendChild(pkg);
+      if (Array.isArray(item.notes) && item.notes.length > 0) {
+        const note = document.createElement("div");
+        note.className = "muted-text";
+        note.textContent = item.notes.join(" · ");
+        tdPkg.appendChild(note);
       }
 
-      tr.append(tdPkg, tdType, tdRam, tdCpu, tdSignals, tdAct);
-      rows.push(tr);
-    }
-    els.optimizerBody.replaceChildren(...rows);
+      const tdType = document.createElement("td");
+      tdType.appendChild(makeBadge(item.is_system ? "Sistema" : "Usuario", item.is_system ? "info" : "emerald"));
+      if (!item.is_enabled) {
+        tdType.appendChild(document.createTextNode(" "));
+        tdType.appendChild(makeBadge("Deshabilitado", "warn"));
+      }
+
+      const tdRes = document.createElement("td");
+      tdRes.textContent = `${item.ram_mb ?? 0} MB · ${item.cpu_percent ?? 0}%`;
+
+      const tdSig = document.createElement("td");
+      if (item.known_ad_related) {
+        tdSig.appendChild(makeBadge(`Anuncios (${item.ad_confidence || "Media"})`, "warn"));
+      } else if (item.has_overlay) {
+        tdSig.appendChild(makeBadge("Overlay", "warn"));
+      } else {
+        tdSig.appendChild(makeBadge(`Score ${item.score ?? 0}`, "info"));
+      }
+
+      const tdAct = document.createElement("td");
+      tdAct.appendChild(buildActionButtons(item));
+
+      tr.append(tdPkg, tdType, tdRes, tdSig, tdAct);
+      return tr;
+    });
+    tbody.replaceChildren(...rows);
   }
 
-  async function handleOptimizerAction(action, item) {
+  function renderAdsView() {
+    const sysHost = $("ads-system-settings");
+    const settings = state.inspection?.ads?.system_ad_settings || {};
+    const entries = Object.entries(settings);
+    if (entries.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-cell";
+      empty.textContent = "Sin ajustes de anuncios leídos aún.";
+      sysHost.replaceChildren(empty);
+    } else {
+      const items = entries.map(([key, val]) => {
+        const box = document.createElement("div");
+        box.className = "kv-item";
+        const label = document.createElement("span");
+        label.textContent = key;
+        const strong = document.createElement("strong");
+        strong.textContent = String(val);
+        box.append(label, strong);
+        return box;
+      });
+      sysHost.replaceChildren(...items);
+    }
+
+    const listHost = $("ads-findings-list");
+    const findings = (state.inspection?.ads?.findings || []).filter((f) => {
+      if (state.adsConfidence === "all") return true;
+      return f.confidence === state.adsConfidence;
+    });
+
+    if (findings.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-cell";
+      empty.textContent = "Sin hallazgos para el nivel de confianza seleccionado.";
+      listHost.replaceChildren(empty);
+      return;
+    }
+
+    const cards = findings.map((f) => {
+      const card = document.createElement("div");
+      card.className = "list-card";
+
+      const left = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "pkg-name";
+      title.textContent = f.package || f.title || "Paquete detectado";
+      const summary = document.createElement("div");
+      summary.className = "muted-text";
+      summary.textContent = f.evidence || f.recommended_action || f.risks || "Señal publicitaria detectada";
+      left.append(title, summary);
+
+      const right = document.createElement("div");
+      right.className = "action-btn-row";
+      const conf = f.confidence || "Media";
+      right.appendChild(makeBadge(conf, conf === "Alta" ? "danger" : conf === "Media" ? "warn" : "info"));
+      if (f.package) {
+        right.appendChild(
+          makeBtn("Deshabilitar", "btn btn-secondary btn-sm", () =>
+            previewAndRunAction("disable", f.package)
+          )
+        );
+      }
+
+      card.append(left, right);
+      return card;
+    });
+    listHost.replaceChildren(...cards);
+  }
+
+  function renderHistoryList() {
+    const host = $("history-list");
+    const q = state.historyQuery.trim().toLowerCase();
+    const filtered = (state.history || []).filter((entry) => {
+      if (q) {
+        const hay = `${entry.target || ""} ${entry.command || ""} ${entry.event_type || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (state.historyFilter === "reversible") return Boolean(entry.can_rollback && entry.rollback_command);
+      if (state.historyFilter === "failed") return entry.status !== "ok" && entry.status !== "success";
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-cell";
+      empty.textContent = "No hay eventos que coincidan con el filtro.";
+      host.replaceChildren(empty);
+      return;
+    }
+
+    const cards = filtered.map((entry) => {
+      const card = document.createElement("div");
+      card.className = "list-card";
+
+      const left = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `${entry.event_type || "acción"} · ${entry.target || "sistema"}`;
+      const meta = document.createElement("div");
+      meta.className = "muted-text";
+      meta.textContent = `${entry.timestamp || ""} · ${entry.command || ""}`;
+      left.append(title, meta);
+
+      const right = document.createElement("div");
+      right.className = "action-btn-row";
+      const ok = entry.status === "ok" || entry.status === "success";
+      right.appendChild(makeBadge(entry.status || "unknown", ok ? "emerald" : "danger"));
+
+      if (entry.command) {
+        right.appendChild(
+          makeBtn("Copiar", "btn btn-ghost btn-sm", async () => {
+            try {
+              await navigator.clipboard.writeText(entry.command);
+              showToast("Comando copiado al portapapeles.", "success");
+            } catch (_) {
+              showToast("No se pudo copiar el comando.", "error");
+            }
+          })
+        );
+      }
+      if (entry.can_rollback && entry.rollback_command) {
+        right.appendChild(
+          makeBtn("Deshacer", "btn btn-secondary btn-sm", () => runRollback(entry))
+        );
+      }
+
+      card.append(left, right);
+      return card;
+    });
+    host.replaceChildren(...cards);
+  }
+
+  async function loadHistory() {
+    try {
+      const data = await apiFetch("/api/history");
+      state.history = data.history || [];
+      renderHistoryList();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function openConfirmDialog({ title, what, command, rollback, warning, requireTyped }) {
+    const dialog = $("confirm-dialog");
+    dialog.returnValue = "";
+    $("confirm-title").textContent = title || "Confirmar acción";
+    $("confirm-what").textContent = what || "";
+    $("confirm-command").textContent = command || "";
+    $("confirm-rollback").textContent = rollback || "No reversible automáticamente";
+
+    const warnEl = $("confirm-warning");
+    if (warning) {
+      warnEl.textContent = warning;
+      warnEl.hidden = false;
+    } else {
+      warnEl.hidden = true;
+    }
+
+    const reinfWrap = $("confirm-reinforced-wrap");
+    const reinfInput = $("confirm-reinforced-input");
+    const acceptBtn = $("confirm-accept-btn");
+    reinfInput.value = "";
+    if (requireTyped) {
+      reinfWrap.hidden = false;
+      acceptBtn.disabled = true;
+      reinfInput.oninput = () => {
+        acceptBtn.disabled = reinfInput.value.trim().toUpperCase() !== "DESINSTALAR";
+      };
+    } else {
+      reinfWrap.hidden = true;
+      acceptBtn.disabled = false;
+      reinfInput.oninput = null;
+    }
+
+    return new Promise((resolve) => {
+      const cleanup = () => {
+        $("confirm-cancel-btn").removeEventListener("click", onCancel);
+        $("confirm-accept-btn").removeEventListener("click", onAccept);
+        dialog.removeEventListener("close", onClose);
+      };
+      const onCancel = () => {
+        cleanup();
+        dialog.close("cancel");
+        resolve(false);
+      };
+      const onAccept = () => {
+        cleanup();
+        dialog.close("confirm");
+        resolve(true);
+      };
+      const onClose = () => {
+        cleanup();
+        resolve(dialog.returnValue === "confirm");
+      };
+      $("confirm-cancel-btn").addEventListener("click", onCancel);
+      $("confirm-accept-btn").addEventListener("click", onAccept);
+      dialog.addEventListener("close", onClose);
+      dialog.showModal();
+    });
+  }
+
+  async function previewAndRunAction(action, target, permission = null) {
     try {
       const preview = await apiFetch("/api/actions/preview", {
         method: "POST",
         body: JSON.stringify({
+          device_id: state.deviceId,
           action,
-          package: item.package,
-          is_system: item.is_system,
-          reason: `Optimización desde SaludMovil (${action})`,
+          target,
+          permission,
         }),
       });
       if (!preview.allowed) {
-        showBanner(`Bloqueado por política: ${preview.policy_reason}`);
+        showToast(preview.policy_reason || "Acción bloqueada por política de seguridad.", "error");
         return;
       }
-      const ok = await openConfirmModal({
+      const ok = await openConfirmDialog({
         title: `Confirmar: ${action}`,
-        target: preview.target,
-        what_changes: preview.what_changes,
-        risk: `${preview.risk_level} — ${preview.policy_reason}`,
+        what: preview.what_changes || `Se ejecutará ${action} sobre ${target}.`,
         command: preview.command,
-        rollback_command: preview.rollback_command,
-        warning: preview.warning,
-        reinforced_warning: preview.reinforced_warning,
+        rollback: preview.rollback_command,
+        warning: preview.warning || preview.reinforced_warning,
+        requireTyped: Boolean(preview.reinforced_warning),
       });
       if (!ok) return;
 
@@ -379,328 +630,437 @@
         body: JSON.stringify({
           device_id: state.deviceId,
           action,
-          package: item.package,
-          reason: `Optimización desde SaludMovil (${action})`,
+          target,
+          permission,
           confirmed: true,
         }),
       });
-      showBanner(res.message);
+      showToast(res.message || "Acción ejecutada correctamente.", "success");
+      await runInspect();
       await loadHistory();
-      await runFullScan();
     } catch (err) {
-      showBanner(`Error: ${err.message}`);
+      showToast(err.message, "error");
     }
   }
 
-  async function loadHistory() {
-    const data = await apiFetch("/api/history");
-    const rows = [];
-    for (const h of data.history || []) {
-      const tr = document.createElement("tr");
-      const tdTime = document.createElement("td");
-      tdTime.textContent = (h.timestamp || "").slice(0, 19).replace("T", " ");
-      const tdEv = document.createElement("td");
-      tdEv.textContent = h.event_type || "--";
-      const tdTgt = document.createElement("td");
-      tdTgt.textContent = h.target || "--";
-      const tdStatus = document.createElement("td");
-      tdStatus.textContent = h.status || "--";
-      const tdRb = document.createElement("td");
-
-      if (h.can_rollback && h.rollback_command) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn btn-sm btn-accent";
-        btn.textContent = "Deshacer";
-        btn.addEventListener("click", async () => {
-          const ok = await openConfirmModal({
-            title: "Confirmar Rollback",
-            target: h.target,
-            what_changes: `Se revertirá la operación '${h.event_type}' sobre '${h.target}'.`,
-            risk: "Bajo — operación de recuperación.",
-            command: h.rollback_command,
-            rollback_command: h.command,
-          });
-          if (!ok) return;
-          try {
-            const res = await apiFetch("/api/rollback", {
-              method: "POST",
-              body: JSON.stringify({
-                device_id: state.deviceId,
-                rollback_command: h.rollback_command,
-                confirmed: true,
-              }),
-            });
-            showBanner(res.message);
-            await loadHistory();
-            await runFullScan();
-          } catch (err) {
-            showBanner(`Error en rollback: ${err.message}`);
-          }
-        });
-        tdRb.appendChild(btn);
-      } else {
-        tdRb.textContent = h.rollback_command || "No reversible";
-      }
-
-      tr.append(tdTime, tdEv, tdTgt, tdStatus, tdRb);
-      rows.push(tr);
+  async function runRollback(entry) {
+    const ok = await openConfirmDialog({
+      title: "Confirmar reversión (Rollback)",
+      what: `Revertir la acción sobre ${entry.target || "el dispositivo"}.`,
+      command: entry.rollback_command,
+      rollback: "Restaura el estado previo",
+      warning: "Verifica que el dispositivo correcto siga conectado antes de revertir.",
+      requireTyped: false,
+    });
+    if (!ok) return;
+    try {
+      const res = await apiFetch("/api/rollback", {
+        method: "POST",
+        body: JSON.stringify({
+          device_id: state.deviceId,
+          rollback_command: entry.rollback_command,
+          confirmed: true,
+        }),
+      });
+      showToast(res.message || "Reversión aplicada.", "success");
+      await runInspect();
+      await loadHistory();
+    } catch (err) {
+      showToast(err.message, "error");
     }
-    els.historyBody.replaceChildren(...rows);
   }
 
-  async function runFullScan() {
-    if (!state.deviceId) {
-      showBanner("Conecta un teléfono Android autorizado por USB para iniciar el escaneo.");
-      return;
-    }
-    showBanner("Escaneando dispositivo…");
+  async function runInspect() {
     try {
       const data = await apiFetch("/api/inspect", {
         method: "POST",
         body: JSON.stringify({ device_id: state.deviceId }),
       });
-      renderInspection(data.inspection);
-      renderTelemetry(data.telemetry);
-      state.optimizer = (data.optimizer && data.optimizer.items) || [];
-      renderOptimizer();
-      showBanner("");
+      state.deviceId = data.device_id || state.deviceId;
+      state.inspection = data.inspection || null;
+      state.optimizer = data.optimizer?.items || [];
+      if (data.telemetry) renderTelemetry(data.telemetry);
+      renderDashboardTopAndStorage();
+      renderOptimizerTable();
+      renderAdsView();
+      showToast("Escaneo completado.", "success");
     } catch (err) {
-      showBanner(`Error en escaneo: ${err.message}`);
+      showToast(err.message, "error");
+    }
+  }
+
+  async function refreshDevicesAndMaybeInspect() {
+    try {
+      const data = await apiFetch("/api/devices");
+      renderDevices(data.devices || []);
+      if ((data.devices || []).some((d) => d.state === "device")) {
+        await runInspect();
+      }
+    } catch (err) {
+      showToast(err.message, "error");
     }
   }
 
   function connectTelemetryWs() {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}/ws/telemetry`);
+    if (state.telemetryWs) {
+      try {
+        state.telemetryWs.close();
+      } catch (_) {}
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/telemetry`);
     state.telemetryWs = ws;
 
     ws.addEventListener("open", () => {
       ws.send(JSON.stringify({ type: "auth", token: TOKEN, device_id: state.deviceId }));
     });
 
-    ws.addEventListener("message", (event) => {
+    ws.addEventListener("message", (ev) => {
       let msg;
       try {
-        msg = JSON.parse(event.data);
+        msg = JSON.parse(ev.data);
       } catch {
         return;
       }
-      if (msg.type === "telemetry") {
+      if (msg.type === "auth_ok") {
+        $("ws-status-badge").textContent = "En vivo";
+        const savedInterval = Number(localStorage.getItem("saludmovil_interval") || "3");
+        if (savedInterval >= 1 && savedInterval <= 30) {
+          ws.send(JSON.stringify({ type: "set_interval", seconds: savedInterval }));
+        }
+      } else if (msg.type === "telemetry") {
         if (msg.devices) renderDevices(msg.devices);
-        renderTelemetry(msg.telemetry);
-      } else if (msg.type === "devices_changed") {
-        renderDevices(msg.devices || []);
-        if (state.deviceId) runFullScan();
-      } else if (msg.type === "devices_status") {
-        renderDevices(msg.devices || []);
+        if (msg.telemetry) renderTelemetry(msg.telemetry);
+      } else if (msg.type === "devices_changed" || msg.type === "devices_status") {
+        if (msg.devices) renderDevices(msg.devices);
+      } else if (msg.type === "error") {
+        $("ws-status-badge").textContent = "Aviso ADB";
       }
     });
 
     ws.addEventListener("close", () => {
-      setTimeout(connectTelemetryWs, 4000);
+      $("ws-status-badge").textContent = "Reconectando…";
+      setTimeout(connectTelemetryWs, 3000);
     });
   }
 
-  function startAdsWatch() {
-    if (state.watchWs) return;
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}/ws/ads-watch`);
-    state.watchWs = ws;
-    els.btnWatchStart.disabled = true;
-    els.btnWatchStop.disabled = false;
+  function toggleAdsWatch() {
+    const btn = $("btn-ads-watch-toggle");
+    const status = $("ads-watch-status");
+    const log = $("ads-watch-log");
+
+    if (state.adsWatching && state.adsWatchWs) {
+      state.adsWatchWs.close();
+      state.adsWatchWs = null;
+      state.adsWatching = false;
+      btn.textContent = "Iniciar vigilancia";
+      status.textContent = "Detenido";
+      return;
+    }
+
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/ads-watch`);
+    state.adsWatchWs = ws;
+    state.adsWatching = true;
+    btn.textContent = "Detener vigilancia";
+    status.textContent = "Vigilando actividad en vivo…";
 
     ws.addEventListener("open", () => {
       ws.send(JSON.stringify({ type: "auth", token: TOKEN, device_id: state.deviceId }));
     });
-    ws.addEventListener("message", (event) => {
+    ws.addEventListener("message", (ev) => {
       let msg;
       try {
-        msg = JSON.parse(event.data);
+        msg = JSON.parse(ev.data);
       } catch {
         return;
       }
-      if (msg.type === "focus_transition") {
-        const li = document.createElement("li");
-        li.textContent = `[${new Date().toLocaleTimeString()}] ${msg.package} -> ${msg.activity}`;
-        els.watchEvents.prepend(li);
+      if (msg.type === "ads_watch_sample" || msg.type === "ad_window") {
+        const line = document.createElement("div");
+        line.textContent = `[${new Date().toLocaleTimeString()}] ${msg.window || msg.package || JSON.stringify(msg)}`;
+        log.prepend(line);
       } else if (msg.type === "error") {
-        showBanner(`Vigilante: ${msg.message}`);
+        status.textContent = msg.message || "Error de vigilancia";
       }
     });
     ws.addEventListener("close", () => {
-      state.watchWs = null;
-      els.btnWatchStart.disabled = false;
-      els.btnWatchStop.disabled = true;
+      state.adsWatching = false;
+      btn.textContent = "Iniciar vigilancia";
+      status.textContent = "Inactivo";
     });
   }
 
-  function stopAdsWatch() {
-    if (!state.watchWs) return;
-    if (state.watchWs.readyState === WebSocket.OPEN) {
-      state.watchWs.send(JSON.stringify({ type: "stop" }));
-      state.watchWs.close();
+  function setSelectedApk(file) {
+    state.selectedApkFile = file || null;
+    $("selected-apk-info").textContent = file
+      ? `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`
+      : "Ningún archivo seleccionado";
+    $("btn-install-local-apk").disabled = !file;
+  }
+
+  async function installLocalApk() {
+    const file = state.selectedApkFile;
+    if (!file) return;
+    const ok = await openConfirmDialog({
+      title: "Instalar APK local",
+      what: `Se instalará ${file.name} en el dispositivo seleccionado.`,
+      command: `adb install -r ${file.name}`,
+      rollback: "adb uninstall <paquete>",
+      warning: "Asegúrate de confiar en el origen del APK.",
+      requireTyped: false,
+    });
+    if (!ok) return;
+
+    try {
+      $("install-status-box").textContent = `Instalando ${file.name}…`;
+      const query = state.deviceId ? `?device_id=${encodeURIComponent(state.deviceId)}` : "";
+      const data = await apiFetch(`/api/install${query}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Apk-Filename": file.name,
+          "X-SaludMovil-Confirmed": "true",
+        },
+        body: file,
+      });
+      $("install-status-box").textContent = data.message || "APK instalado correctamente.";
+      showToast(data.message || "APK instalado.", "success");
+      await loadHistory();
+    } catch (err) {
+      $("install-status-box").textContent = err.message;
+      showToast(err.message, "error");
     }
-    state.watchWs = null;
   }
 
-  async function init() {
-    setupTabs();
+  async function previewGithubApk() {
+    const url = $("github-apk-url").value.trim();
+    if (!url) return;
+    try {
+      const data = await apiFetch("/api/install", {
+        method: "POST",
+        body: JSON.stringify({ mode: "preview", github_url: url, device_id: state.deviceId }),
+      });
+      state.githubPreviewUrl = url;
+      $("github-preview-box").textContent = data.asset_name
+        ? `APK encontrado: ${data.asset_name} (${data.size_mb ?? "?"} MB)`
+        : data.message || "Release verificado.";
+      $("btn-install-github-apk").disabled = false;
+    } catch (err) {
+      state.githubPreviewUrl = null;
+      $("github-preview-box").textContent = err.message;
+      $("btn-install-github-apk").disabled = true;
+      showToast(err.message, "error");
+    }
+  }
 
-    const termMgr = new window.SaludMovilTerminalManager({
-      token: TOKEN,
-      tabsEl: document.getElementById("terminal-tabs"),
-      presetsEl: document.getElementById("terminal-presets"),
-      viewportEl: document.getElementById("terminal-viewport"),
-      serialBadgeEl: document.getElementById("terminal-serial-badge"),
-      getDeviceId: () => state.deviceId,
+  async function installGithubApk() {
+    if (!state.githubPreviewUrl) return;
+    const ok = await openConfirmDialog({
+      title: "Descargar e instalar APK desde GitHub",
+      what: `Descargar e instalar release desde ${state.githubPreviewUrl}`,
+      command: "adb install -r <release.apk>",
+      rollback: "adb uninstall <paquete>",
+      warning: "SaludMovil verificará que la URL pertenezca a GitHub Releases.",
+      requireTyped: false,
     });
-    await termMgr.loadPresets();
+    if (!ok) return;
+    try {
+      $("install-status-box").textContent = "Descargando e instalando APK…";
+      const data = await apiFetch("/api/install", {
+        method: "POST",
+        body: JSON.stringify({
+          mode: "execute",
+          github_url: state.githubPreviewUrl,
+          device_id: state.deviceId,
+          confirmed: true,
+        }),
+      });
+      $("install-status-box").textContent = data.message || "APK instalado desde GitHub.";
+      showToast("APK instalado correctamente.", "success");
+      await loadHistory();
+    } catch (err) {
+      $("install-status-box").textContent = err.message;
+      showToast(err.message, "error");
+    }
+  }
 
-    document.getElementById("btn-toggle-terminal").addEventListener("click", () => {
-      const hidden = els.terminalDrawer.hidden;
-      els.terminalDrawer.hidden = !hidden;
-      els.workspace.classList.toggle("with-terminal", hidden);
-      if (hidden) termMgr.openDefaultIfEmpty();
+  async function triggerHelper(endpoint, payload = {}) {
+    try {
+      const res = await apiFetch(endpoint, {
+        method: "POST",
+        body: JSON.stringify(Object.assign({ device_id: state.deviceId }, payload)),
+      });
+      showToast(res.message || "Operación iniciada.", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function wireEvents() {
+    document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
 
-    document.getElementById("btn-rescan").addEventListener("click", runFullScan);
-    document.getElementById("btn-refresh-history").addEventListener("click", loadHistory);
-    els.optSearch.addEventListener("input", renderOptimizer);
-    els.optFilter.addEventListener("change", renderOptimizer);
-    els.btnWatchStart.addEventListener("click", startAdsWatch);
-    els.btnWatchStop.addEventListener("click", stopAdsWatch);
+    $("btn-sidebar-open").addEventListener("click", () => $("sidebar").classList.add("is-open"));
+    $("btn-sidebar-close").addEventListener("click", () => $("sidebar").classList.remove("is-open"));
 
-    els.deviceSelect.addEventListener("change", () => {
-      state.deviceId = els.deviceSelect.value || null;
+    $("device-select").addEventListener("change", (ev) => {
+      state.deviceId = ev.target.value || null;
       if (state.telemetryWs && state.telemetryWs.readyState === WebSocket.OPEN) {
         state.telemetryWs.send(JSON.stringify({ type: "select_device", device_id: state.deviceId }));
       }
-      if (state.watchWs && state.watchWs.readyState === WebSocket.OPEN) {
-        state.watchWs.send(JSON.stringify({ type: "select_device", device_id: state.deviceId }));
-      }
-      runFullScan();
+      runInspect();
     });
 
-    document.getElementById("btn-memory-ext").addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/hyperos/memory-extension", {
-          method: "POST",
-          body: JSON.stringify({ device_id: state.deviceId }),
-        });
-        showBanner(res.message);
-      } catch (err) {
-        showBanner(err.message);
-      }
-    });
+    $("btn-rescan").addEventListener("click", refreshDevicesAndMaybeInspect);
+    $("btn-go-optimizer").addEventListener("click", () => switchView("optimizer"));
+    $("btn-scrcpy").addEventListener("click", () => triggerHelper("/api/scrcpy"));
+    $("btn-settings-scrcpy").addEventListener("click", () => triggerHelper("/api/scrcpy"));
+    $("btn-hyperos-mem").addEventListener("click", () => triggerHelper("/api/hyperos/memory-extension"));
+    $("btn-settings-mem").addEventListener("click", () => triggerHelper("/api/hyperos/memory-extension"));
 
-    document.getElementById("btn-scrcpy").addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/scrcpy", {
-          method: "POST",
-          body: JSON.stringify({ device_id: state.deviceId }),
-        });
-        showBanner(res.message);
-      } catch (err) {
-        showBanner(err.message);
-      }
-    });
-
-    document.getElementById("btn-wifi").addEventListener("click", async () => {
-      const ok = await openConfirmModal({
-        title: "Cambiar a ADB por Wi-Fi",
-        target: "Puerto TCP 5555",
-        what_changes: "Reiniciará el demonio ADB del teléfono en modo TCP/IP (puerto 5555) y conectará por Wi-Fi.",
-        risk: "Bajo — cualquier equipo en la misma red Wi-Fi podría intentar conectar mientras TCP/IP esté activo.",
-        command: "adb tcpip 5555 && adb connect <IP>:5555",
-        rollback_command: "adb -s <IP>:5555 usb",
+    const handleWifi = async () => {
+      const ok = await openConfirmDialog({
+        title: "Activar ADB por Wi-Fi",
+        what: "Cambiará el demonio ADB del dispositivo a modo TCP/IP en el puerto 5555.",
+        command: "adb tcpip 5555",
+        rollback: "adb usb",
+        warning: "Tu PC y el teléfono deben estar en la misma red Wi-Fi.",
+        requireTyped: false,
       });
-      if (!ok) return;
-      try {
-        const res = await apiFetch("/api/wifi", {
-          method: "POST",
-          body: JSON.stringify({ device_id: state.deviceId, port: 5555, confirmed: true }),
-        });
-        showBanner(res.message);
-        await loadHistory();
-      } catch (err) {
-        showBanner(err.message);
+      if (ok) triggerHelper("/api/wifi", { confirmed: true });
+    };
+    $("btn-wifi").addEventListener("click", handleWifi);
+    $("btn-settings-wifi").addEventListener("click", handleWifi);
+
+    $("btn-toggle-drawer").addEventListener("click", () => {
+      if (state.activeView === "terminal") return;
+      const drawer = $("terminal-drawer");
+      drawer.hidden = !drawer.hidden;
+      if (!drawer.hidden) {
+        mountTerminalInto("terminal-drawer-stage");
       }
     });
+    $("btn-close-drawer").addEventListener("click", () => {
+      $("terminal-drawer").hidden = true;
+    });
+    $("btn-drawer-expand").addEventListener("click", () => switchView("terminal"));
+    $("btn-terminal-clear").addEventListener("click", () => {
+      if (state.terminalManager) state.terminalManager.clearActive();
+    });
 
-    document.getElementById("btn-install-local").addEventListener("click", async () => {
-      const fileInput = document.getElementById("apk-file-input");
-      const file = fileInput.files && fileInput.files[0];
-      if (!file) {
-        showBanner("Selecciona un archivo .apk primero.");
-        return;
-      }
-      const ok = await openConfirmModal({
-        title: "Instalar APK local",
-        target: file.name,
-        what_changes: `Se instalará '${file.name}' en el dispositivo seleccionado.`,
-        risk: "Medio — solo instala APKs de fuentes confiables.",
-        command: `adb install -r ${file.name}`,
-        rollback_command: "Desinstalar desde Optimizador",
+    document.querySelectorAll(".quick-terminal-btn[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = btn.dataset.preset;
+        switchView("terminal");
+        if (state.terminalManager) {
+          state.terminalManager.openTab(preset, btn.textContent.trim());
+        }
       });
-      if (!ok) return;
-      try {
-        const query = state.deviceId ? `?device_id=${encodeURIComponent(state.deviceId)}` : "";
-        const res = await apiFetch(`/api/install${query}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/octet-stream",
-            "X-Apk-Filename": encodeURIComponent(file.name),
-            "X-SaludMovil-Confirmed": "true",
-          },
-          body: file,
-        });
-        showBanner(res.message);
-        await loadHistory();
-      } catch (err) {
-        showBanner(`Error instalando APK: ${err.message}`);
-      }
     });
 
-    document.getElementById("btn-install-github").addEventListener("click", async () => {
-      const url = (document.getElementById("apk-github-url").value || "").trim();
-      if (!url) {
-        showBanner("Ingresa una URL HTTPS de GitHub Releases.");
-        return;
-      }
-      try {
-        const preview = await apiFetch("/api/install", {
-          method: "POST",
-          body: JSON.stringify({ mode: "preview", github_url: url }),
-        });
-        const ok = await openConfirmModal({
-          title: "Instalar APK desde GitHub",
-          target: preview.filename || url,
-          what_changes: `Se descargará '${preview.filename}' desde GitHub y se instalará vía ADB.`,
-          risk: "Medio — verifica que el repositorio sea oficial.",
-          command: `adb install -r ${preview.filename}`,
-          rollback_command: "Desinstalar desde Optimizador",
-        });
-        if (!ok) return;
-        const res = await apiFetch("/api/install", {
-          method: "POST",
-          body: JSON.stringify({ device_id: state.deviceId, github_url: url, confirmed: true }),
-        });
-        showBanner(res.message);
-        await loadHistory();
-      } catch (err) {
-        showBanner(err.message);
-      }
+    document.querySelectorAll("[data-opt-filter]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.optFilter = chip.dataset.optFilter;
+        document.querySelectorAll("[data-opt-filter]").forEach((c) => c.classList.remove("is-active"));
+        chip.classList.add("is-active");
+        renderOptimizerTable();
+      });
+    });
+    $("optimizer-search").addEventListener("input", (ev) => {
+      state.optQuery = ev.target.value;
+      renderOptimizerTable();
     });
 
-    try {
-      const devData = await apiFetch("/api/devices");
-      renderDevices(devData.devices || []);
-      await loadHistory();
-      if (state.deviceId) await runFullScan();
-    } catch (err) {
-      showBanner(err.message);
+    $("btn-ads-watch-toggle").addEventListener("click", toggleAdsWatch);
+    $("ads-confidence-filter").addEventListener("change", (ev) => {
+      state.adsConfidence = ev.target.value;
+      renderAdsView();
+    });
+    $("btn-export-ads").addEventListener("click", () => {
+      const payload = JSON.stringify(state.inspection?.ads || {}, null, 2);
+      const blob = new Blob([payload], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "saludmovil-ads-report.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    const dropzone = $("apk-dropzone");
+    const fileInput = $("apk-file-input");
+    $("btn-pick-apk").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      fileInput.click();
+    });
+    dropzone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => setSelectedApk(fileInput.files[0]));
+    dropzone.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      dropzone.classList.add("is-dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("is-dragover"));
+    dropzone.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      dropzone.classList.remove("is-dragover");
+      if (ev.dataTransfer.files && ev.dataTransfer.files[0]) {
+        setSelectedApk(ev.dataTransfer.files[0]);
+      }
+    });
+    $("btn-install-local-apk").addEventListener("click", installLocalApk);
+    $("btn-preview-github-apk").addEventListener("click", previewGithubApk);
+    $("btn-install-github-apk").addEventListener("click", installGithubApk);
+
+    document.querySelectorAll("[data-history-filter]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.historyFilter = chip.dataset.historyFilter;
+        document.querySelectorAll("[data-history-filter]").forEach((c) => c.classList.remove("is-active"));
+        chip.classList.add("is-active");
+        renderHistoryList();
+      });
+    });
+    $("history-search").addEventListener("input", (ev) => {
+      state.historyQuery = ev.target.value;
+      renderHistoryList();
+    });
+    $("btn-refresh-history").addEventListener("click", loadHistory);
+
+    document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themeChoice));
+    });
+
+    const intervalSlider = $("setting-interval");
+    const savedInterval = localStorage.getItem("saludmovil_interval") || "3";
+    intervalSlider.value = savedInterval;
+    $("setting-interval-label").textContent = `${savedInterval} s`;
+    intervalSlider.addEventListener("input", (ev) => {
+      const secs = Number(ev.target.value);
+      $("setting-interval-label").textContent = `${secs} s`;
+      try {
+        localStorage.setItem("saludmovil_interval", String(secs));
+      } catch (_) {}
+      if (state.telemetryWs && state.telemetryWs.readyState === WebSocket.OPEN) {
+        state.telemetryWs.send(JSON.stringify({ type: "set_interval", seconds: secs }));
+      }
+    });
+  }
+
+  function init() {
+    applyTheme(localStorage.getItem("saludmovil_theme") || "system");
+    if (window.SaludMovilTerminal) {
+      state.terminalManager = new window.SaludMovilTerminal({
+        token: TOKEN,
+        tabsEl: $("terminal-tabs-bar"),
+        presetBars: [$("terminal-page-presets"), $("drawer-presets-bar")],
+        viewportEl: $("terminal-mount"),
+        serialBadges: [$("terminal-serial-badge"), $("drawer-serial-badge")],
+        getDeviceId: () => state.deviceId,
+      });
+      state.terminalManager.loadPresets();
     }
+    wireEvents();
+    refreshDevicesAndMaybeInspect();
     connectTelemetryWs();
   }
 

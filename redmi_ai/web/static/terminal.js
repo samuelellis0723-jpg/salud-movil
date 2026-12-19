@@ -3,12 +3,12 @@
   "use strict";
 
   class SaludMovilTerminalManager {
-    constructor({ token, tabsEl, presetsEl, viewportEl, serialBadgeEl, getDeviceId }) {
+    constructor({ token, tabsEl, presetBars, viewportEl, serialBadges, getDeviceId }) {
       this.token = token;
       this.tabsEl = tabsEl;
-      this.presetsEl = presetsEl;
+      this.presetBars = presetBars || [];
       this.viewportEl = viewportEl;
-      this.serialBadgeEl = serialBadgeEl;
+      this.serialBadges = serialBadges || [];
       this.getDeviceId = getDeviceId;
       this.sessions = new Map();
       this.activeId = null;
@@ -19,22 +19,38 @@
     }
 
     async loadPresets() {
-      const resp = await fetch("/api/terminal/presets", {
-        headers: { "X-SaludMovil-Token": this.token },
-      });
-      if (!resp.ok) return;
-      const data = await resp.json();
-      const nodes = [];
-      for (const preset of data.presets || []) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn btn-sm";
-        btn.textContent = preset.available ? `+ ${preset.label}` : `${preset.label} (no instalado)`;
-        btn.disabled = !preset.available;
-        btn.addEventListener("click", () => this.openTab(preset.id, preset.label));
-        nodes.push(btn);
+      try {
+        const resp = await fetch("/api/terminal/presets", {
+          headers: { "X-SaludMovil-Token": this.token },
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const presets = data.presets || [];
+        for (const bar of this.presetBars) {
+          if (!bar) continue;
+          const nodes = [];
+          for (const preset of presets) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-secondary btn-sm terminal-preset-btn";
+            btn.dataset.preset = preset.id;
+            btn.textContent = preset.available ? `+ ${preset.label}` : `${preset.label} (no instalado)`;
+            btn.disabled = !preset.available;
+            btn.addEventListener("click", () => this.openTab(preset.id, preset.label));
+            nodes.push(btn);
+          }
+          bar.replaceChildren(...nodes);
+        }
+      } catch (_) {
+        // Keep static fallback preset buttons if server is not ready yet.
       }
-      this.presetsEl.replaceChildren(...nodes);
+    }
+
+    setSerialDisplay(deviceLabel) {
+      const text = `ANDROID_SERIAL: ${deviceLabel || "—"}`;
+      for (const badge of this.serialBadges) {
+        if (badge) badge.textContent = text;
+      }
     }
 
     openDefaultIfEmpty() {
@@ -42,6 +58,13 @@
         this.openTab("bash", "Bash");
       } else {
         this.fitActive();
+      }
+    }
+
+    clearActive() {
+      const session = this.sessions.get(this.activeId);
+      if (session && session.term) {
+        session.term.clear();
       }
     }
 
@@ -59,7 +82,8 @@
         ? new TermCtor({
             cursorBlink: true,
             fontSize: 13,
-            theme: { background: "#0d1117", foreground: "#e6edf3" },
+            fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, monospace',
+            theme: { background: "#081320", foreground: "#d3e4fe", cursor: "#00b894" },
           })
         : null;
       const fitAddon = term && FitCtor ? new FitCtor() : null;
@@ -70,14 +94,16 @@
         term.open(container);
       } else {
         const fallback = document.createElement("pre");
-        fallback.textContent = "xterm.js no disponible.";
+        fallback.textContent = `Sesión PTY (${label}) conectando...`;
+        fallback.style.color = "#d3e4fe";
         container.appendChild(fallback);
       }
 
-      const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${proto}//${location.host}/ws/terminal`);
-      const sess = { id, preset, label, container, term, fitAddon, ws, serial: null };
-      this.sessions.set(id, sess);
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws/terminal`);
+      const session = { id, label, preset, container, term, fitAddon, ws, closed: false };
+      this.sessions.set(id, session);
+      this.activateTab(id);
 
       ws.addEventListener("open", () => {
         ws.send(JSON.stringify({ type: "auth", token: this.token }));
@@ -92,135 +118,125 @@
         }
         if (msg.type === "auth_ok") {
           const cols = term ? term.cols : 100;
-          const rows = term ? term.rows : 28;
+          const rows = term ? term.rows : 26;
           ws.send(
             JSON.stringify({
-              type: "spawn",
+              type: "start",
               preset,
               device_id: this.getDeviceId(),
               cols,
               rows,
             })
           );
-        } else if (msg.type === "spawned") {
-          sess.serial = msg.serial || null;
-          if (this.activeId === id) {
-            this.updateSerialBadge(sess);
+          if (fitAddon) {
+            requestAnimationFrame(() => this.fitSession(session));
           }
-          this.fitSession(sess);
-        } else if (msg.type === "output" && term) {
-          term.write(msg.data || "");
-        } else if (msg.type === "closed" && term) {
-          term.write("\r\n[Sesión PTY finalizada]\r\n");
-        } else if (msg.type === "error" && term) {
-          term.write(`\r\n[Error PTY] ${msg.message || "Error desconocido"}\r\n`);
+        } else if (msg.type === "ready") {
+          this.setSerialDisplay(msg.serial_redacted || "ninguno");
+        } else if (msg.type === "output") {
+          if (term) {
+            term.write(msg.data || "");
+          } else {
+            container.textContent += msg.data || "";
+          }
+        } else if (msg.type === "exit") {
+          session.closed = true;
+          if (term) {
+            term.writeln(`\r\n[Proceso finalizado: código ${msg.code}]`);
+          }
+        } else if (msg.type === "error") {
+          if (term) {
+            term.writeln(`\r\n[Error: ${msg.message}]`);
+          }
         }
+      });
+
+      ws.addEventListener("close", () => {
+        session.closed = true;
       });
 
       if (term) {
         term.onData((data) => {
-          if (ws.readyState === WebSocket.OPEN) {
+          if (ws.readyState === WebSocket.OPEN && !session.closed) {
             ws.send(JSON.stringify({ type: "input", data }));
           }
         });
       }
-
-      this.selectTab(id);
+      this.renderTabs();
+      return id;
     }
 
-    selectTab(id) {
+    activateTab(id) {
       this.activeId = id;
-      for (const [sid, sess] of this.sessions.entries()) {
-        sess.container.hidden = sid !== id;
-        if (sid === id) {
-          this.updateSerialBadge(sess);
-        }
+      for (const [sid, s] of this.sessions.entries()) {
+        s.container.hidden = sid !== id;
       }
       this.renderTabs();
       this.fitActive();
     }
 
     closeTab(id) {
-      const sess = this.sessions.get(id);
-      if (!sess) return;
-      if (sess.ws.readyState === WebSocket.OPEN) {
-        sess.ws.send(JSON.stringify({ type: "close" }));
-        sess.ws.close();
-      } else if (sess.ws.readyState === WebSocket.CONNECTING) {
-        sess.ws.close();
-      }
-      if (sess.term) sess.term.dispose();
-      sess.container.remove();
+      const s = this.sessions.get(id);
+      if (!s) return;
+      try {
+        s.ws.close();
+      } catch (_) {}
+      if (s.term) s.term.dispose();
+      s.container.remove();
       this.sessions.delete(id);
       if (this.activeId === id) {
-        const next = this.sessions.keys().next();
-        this.activeId = next.done ? null : next.value;
-        if (this.activeId) {
-          this.selectTab(this.activeId);
-        } else {
-          this.serialBadgeEl.textContent = "Sin sesión PTY";
-          this.renderTabs();
+        const next = this.sessions.keys().next().value || null;
+        this.activeId = next;
+        if (next) {
+          this.activateTab(next);
         }
-      } else {
-        this.renderTabs();
       }
+      this.renderTabs();
     }
 
-    updateSerialBadge(sess) {
-      this.serialBadgeEl.textContent = sess.serial
-        ? `ANDROID_SERIAL=${sess.serial}`
-        : "Sin ANDROID_SERIAL";
-    }
-
-    fitSession(sess) {
-      if (!sess || !sess.fitAddon || !sess.term || sess.container.hidden) return;
+    fitSession(session) {
+      if (!session || !session.fitAddon || !session.term || session.container.hidden) return;
       try {
-        sess.fitAddon.fit();
-        if (sess.ws.readyState === WebSocket.OPEN) {
-          sess.ws.send(
-            JSON.stringify({
-              type: "resize",
-              cols: sess.term.cols,
-              rows: sess.term.rows,
-            })
+        session.fitAddon.fit();
+        if (session.ws.readyState === WebSocket.OPEN && !session.closed) {
+          session.ws.send(
+            JSON.stringify({ type: "resize", cols: session.term.cols, rows: session.term.rows })
           );
         }
-      } catch {
-        // Ignore transient zero-size layout passes
-      }
+      } catch (_) {}
     }
 
     fitActive() {
-      if (!this.activeId) return;
-      this.fitSession(this.sessions.get(this.activeId));
+      const active = this.sessions.get(this.activeId);
+      if (active) {
+        this.fitSession(active);
+      }
     }
 
     renderTabs() {
+      if (!this.tabsEl) return;
       const nodes = [];
-      for (const [sid, sess] of this.sessions.entries()) {
-        const wrap = document.createElement("div");
-        wrap.className = "btn-row";
-        wrap.style.marginTop = "0";
+      for (const [id, s] of this.sessions.entries()) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `terminal-tab${id === this.activeId ? " is-active" : ""}`;
+        btn.textContent = s.label;
+        btn.addEventListener("click", () => this.activateTab(id));
 
-        const tabBtn = document.createElement("button");
-        tabBtn.type = "button";
-        tabBtn.className = sid === this.activeId ? "btn btn-sm btn-primary" : "btn btn-sm";
-        tabBtn.textContent = sess.label;
-        tabBtn.addEventListener("click", () => this.selectTab(sid));
-
-        const closeBtn = document.createElement("button");
-        closeBtn.type = "button";
-        closeBtn.className = "btn btn-sm";
-        closeBtn.setAttribute("aria-label", `Cerrar ${sess.label}`);
-        closeBtn.textContent = "×";
-        closeBtn.addEventListener("click", () => this.closeTab(sid));
-
-        wrap.append(tabBtn, closeBtn);
-        nodes.push(wrap);
+        const close = document.createElement("span");
+        close.textContent = "×";
+        close.setAttribute("role", "button");
+        close.setAttribute("aria-label", `Cerrar ${s.label}`);
+        close.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          this.closeTab(id);
+        });
+        btn.appendChild(close);
+        nodes.push(btn);
       }
       this.tabsEl.replaceChildren(...nodes);
     }
   }
 
-  window.SaludMovilTerminalManager = SaludMovilTerminalManager;
+  window.SaludMovilTerminal = SaludMovilTerminalManager;
 })();

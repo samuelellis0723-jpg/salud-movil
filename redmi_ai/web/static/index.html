@@ -1,254 +1,520 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
-  <meta name="saludmovil-token" content="__SALUDMOVIL_TOKEN__">
-  <title>SaludMovil — Cockpit Android ADB</title>
-  <link rel="stylesheet" href="/static/vendor/xterm.css">
-  <link rel="stylesheet" href="/static/styles.css">
-</head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-dot" aria-hidden="true"></span>
-      <div>
-        <h1>SaludMovil</h1>
-        <p class="subtitle">Cockpit local 127.0.0.1 · Sin root · Privacidad activa</p>
-      </div>
-    </div>
-
-    <div class="topbar-controls">
-      <label class="device-select-wrap">
-        <span class="sr-only">Dispositivo ADB</span>
-        <select id="device-select" aria-label="Dispositivo ADB"></select>
-      </label>
-      <span id="conn-badge" class="badge badge-muted">Conectando…</span>
-      <button type="button" id="btn-rescan" class="btn btn-primary">Re-escanear</button>
-      <button type="button" id="btn-wifi" class="btn">ADB Wi-Fi</button>
-      <button type="button" id="btn-scrcpy" class="btn">Abrir scrcpy</button>
-      <button type="button" id="btn-toggle-terminal" class="btn btn-accent">Terminal PTY</button>
-    </div>
-  </header>
-
-  <div id="status-banner" class="banner" hidden></div>
-
-  <div class="workspace" id="workspace">
-    <main class="main-pane">
-      <nav class="tablist" role="tablist" aria-label="Secciones de SaludMovil">
-        <button type="button" role="tab" id="tab-dashboard" aria-selected="true">Dashboard</button>
-        <button type="button" role="tab" id="tab-optimizer" aria-selected="false">Optimizador</button>
-        <button type="button" role="tab" id="tab-ads" aria-selected="false">Vigilante de anuncios</button>
-        <button type="button" role="tab" id="tab-installer" aria-selected="false">Instalador APK</button>
-        <button type="button" role="tab" id="tab-history" aria-selected="false">Historial y Deshacer</button>
-      </nav>
-
-      <!-- Panel 1: Dashboard -->
-      <section role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard" tabindex="0">
-        <div class="cards-grid">
-          <article class="card">
-            <h2>Dispositivo</h2>
-            <dl id="device-meta" class="kv-list"></dl>
-          </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>Batería</h2>
-              <span id="bat-badge" class="badge badge-muted">--%</span>
-            </div>
-            <div class="meter"><div id="bat-bar" class="meter-fill"></div></div>
-            <p id="bat-detail" class="muted">Esperando telemetría…</p>
-          </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>RAM &amp; ZRAM (solo lectura)</h2>
-              <span id="ram-badge" class="badge badge-muted">--%</span>
-            </div>
-            <p class="metric-label">RAM física</p>
-            <div class="meter"><div id="ram-bar" class="meter-fill"></div></div>
-            <p id="ram-detail" class="muted">--</p>
-            <p class="metric-label">ZRAM (Extensión de memoria)</p>
-            <div class="meter"><div id="zram-bar" class="meter-fill meter-zram"></div></div>
-            <p id="zram-detail" class="muted">--</p>
-            <button type="button" id="btn-memory-ext" class="btn btn-sm">Abrir Extensión de memoria (HyperOS)</button>
-          </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>CPU en vivo</h2>
-              <span id="cpu-badge" class="badge badge-muted">--%</span>
-            </div>
-            <svg id="cpu-sparkline" class="sparkline" viewBox="0 0 240 56" role="img" aria-label="Gráfica CPU en vivo"></svg>
-            <p id="cpu-detail" class="muted">Refresco cada 4 s</p>
-          </article>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="saludmovil-token" content="__SALUDMOVIL_TOKEN__" />
+    <title>SaludMovil — Android Optimizer Hub</title>
+    <link rel="stylesheet" href="/static/vendor/xterm.css" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar" aria-label="Navegación principal">
+        <div class="sidebar-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
+              <path d="M10 18h4"></path>
+              <path d="M9 9.5l2 2 4-4"></path>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name">SaludMovil</div>
+            <div class="brand-sub">Android Optimizer</div>
+          </div>
+          <button type="button" class="icon-btn sidebar-close-btn" id="btn-sidebar-close" aria-label="Cerrar menú">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+          </button>
         </div>
 
-        <div class="cards-grid two-col">
-          <article class="card">
-            <h2>Top procesos por CPU</h2>
-            <div tabindex="0" role="region" aria-label="Procesos por CPU" class="table-wrapper">
-              <table>
-                <thead>
-                  <tr><th>Proceso</th><th>PID</th><th>CPU %</th><th>MEM %</th></tr>
-                </thead>
-                <tbody id="top-cpu-body"></tbody>
-              </table>
+        <nav class="sidebar-nav">
+          <button type="button" class="nav-item is-active" data-view="dashboard">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
+              <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
+              <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
+              <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
+            </svg>
+            <span>Dashboard</span>
+          </button>
+          <button type="button" class="nav-item" data-view="optimizer">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+            </svg>
+            <span>Optimizador</span>
+          </button>
+          <button type="button" class="nav-item" data-view="ads">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              <path d="M12 8v4"></path>
+              <path d="M12 16h.01"></path>
+            </svg>
+            <span>Anuncios</span>
+          </button>
+          <button type="button" class="nav-item" data-view="installer">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Instalador APK</span>
+          </button>
+          <button type="button" class="nav-item" data-view="history">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <polyline points="12 7 12 12 15 14"></polyline>
+            </svg>
+            <span>Historial</span>
+          </button>
+          <button type="button" class="nav-item" data-view="terminal">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="4 17 10 11 4 5"></polyline>
+              <line x1="12" y1="19" x2="20" y2="19"></line>
+            </svg>
+            <span>Terminal IA</span>
+          </button>
+          <button type="button" class="nav-item" data-view="settings">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            <span>Ajustes</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-device-card">
+            <div class="sidebar-device-header">
+              <span class="status-dot" id="sidebar-status-dot"></span>
+              <span class="sidebar-device-state" id="sidebar-device-state">Sin dispositivo</span>
             </div>
-          </article>
-
-          <article class="card">
-            <h2>Almacenamiento</h2>
-            <div id="storage-partitions" class="kv-list"></div>
-            <div id="storage-unavailable" class="warn-box" hidden></div>
-          </article>
+            <div class="sidebar-device-model" id="sidebar-device-model">Conecta un Android por USB</div>
+            <div class="sidebar-device-meta" id="sidebar-device-meta">ADB 127.0.0.1</div>
+          </div>
         </div>
-      </section>
+      </aside>
 
-      <!-- Panel 2: Optimizador -->
-      <section role="tabpanel" id="panel-optimizer" aria-labelledby="tab-optimizer" hidden>
-        <div class="toolbar">
-          <input type="search" id="opt-search" placeholder="Buscar paquete (ej. msa, whatsapp, game)…" aria-label="Buscar paquete">
-          <select id="opt-filter" aria-label="Filtrar paquetes">
-            <option value="all">Todos</option>
-            <option value="ads">Con señales de anuncios</option>
-            <option value="heavy">Alto consumo RAM/CPU</option>
-            <option value="user">Apps de usuario</option>
-            <option value="system">Apps de sistema</option>
-          </select>
-        </div>
-        <div tabindex="0" role="region" aria-label="Tabla de optimización de paquetes" class="table-wrapper">
-          <table>
-            <thead>
-              <tr>
-                <th>Paquete</th>
-                <th>Tipo</th>
-                <th>RAM (MB)</th>
-                <th>CPU %</th>
-                <th>Anuncios / Permiso</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody id="optimizer-body"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Panel 3: Vigilante de anuncios -->
-      <section role="tabpanel" id="panel-ads" aria-labelledby="tab-ads" hidden>
-        <div class="card watch-card">
-          <div class="card-head">
+      <div class="main-column">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button type="button" class="icon-btn mobile-menu-btn" id="btn-sidebar-open" aria-label="Abrir menú">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+            </button>
             <div>
-              <h2>Vigilante de anuncios en vivo (ads --watch)</h2>
-              <p class="muted">Detecta transiciones de ventanas/actividades en primer plano sin capturar texto privado.</p>
-            </div>
-            <div class="btn-row">
-              <button type="button" id="btn-watch-start" class="btn btn-primary">Iniciar vigilancia</button>
-              <button type="button" id="btn-watch-stop" class="btn" disabled>Detener</button>
+              <h1 class="topbar-title" id="topbar-title">Dashboard</h1>
+              <p class="topbar-subtitle" id="topbar-subtitle">Telemetría en vivo y estado general del dispositivo</p>
             </div>
           </div>
-          <ul id="watch-events" class="event-list"></ul>
-        </div>
 
-        <article class="card">
-          <h2>Diagnóstico multi-señal pasivo</h2>
-          <div tabindex="0" role="region" aria-label="Hallazgos de publicidad" class="table-wrapper">
-            <table>
-              <thead>
-                <tr>
-                  <th>Paquete</th>
-                  <th>Confianza</th>
-                  <th>Origen</th>
-                  <th>Evidencia</th>
-                  <th>Acción recomendada</th>
-                </tr>
-              </thead>
-              <tbody id="ads-findings-body"></tbody>
-            </table>
+          <div class="topbar-actions">
+            <label class="sr-only" for="device-select">Dispositivo activo</label>
+            <select id="device-select" class="device-select" aria-label="Dispositivo activo">
+              <option value="">Buscando dispositivos...</option>
+            </select>
+            <span class="pill-badge" id="ws-status-badge">Conectando…</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-rescan">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+              <span>Re-escanear</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-scrcpy">scrcpy</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-wifi">ADB Wi-Fi</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-drawer">Terminal</button>
           </div>
-        </article>
-      </section>
+        </header>
 
-      <!-- Panel 4: Instalador APK -->
-      <section role="tabpanel" id="panel-installer" aria-labelledby="tab-installer" hidden>
-        <div class="cards-grid two-col">
-          <article class="card">
-            <h2>Instalar APK local</h2>
-            <p class="muted">Selecciona un archivo <code>.apk</code> de tu PC para instalarlo con <code>adb install -r</code>.</p>
-            <input type="file" id="apk-file-input" accept=".apk">
-            <div class="btn-row">
-              <button type="button" id="btn-install-local" class="btn btn-primary">Previsualizar e instalar APK</button>
+        <main class="content-area">
+          <!-- 1. DASHBOARD -->
+          <section class="view-panel is-active" id="view-dashboard" data-view-panel="dashboard">
+            <div class="hero-card">
+              <div class="hero-main">
+                <div class="hero-kicker">DISPOSITIVO CONECTADO</div>
+                <h2 class="hero-title" id="hero-device-name">Esperando dispositivo ADB…</h2>
+                <div class="hero-meta" id="hero-device-meta">Conecta tu teléfono con Depuración USB activada o pulsa Re-escanear.</div>
+              </div>
+              <div class="hero-actions">
+                <div class="hero-stat-pill">
+                  <span class="hero-stat-label">Batería</span>
+                  <strong id="metric-battery">--%</strong>
+                  <small id="metric-battery-sub">-- °C</small>
+                </div>
+                <button type="button" class="btn btn-emerald" id="btn-hyperos-mem">
+                  Extensión de memoria (HyperOS)
+                </button>
+              </div>
             </div>
-          </article>
 
-          <article class="card">
-            <h2>Instalar desde GitHub Releases</h2>
-            <p class="muted">Pega la URL HTTPS de un release (<code>.../releases/latest</code>) o enlace directo <code>.apk</code>.</p>
-            <input type="url" id="apk-github-url" placeholder="https://github.com/org/repo/releases/latest" aria-label="URL de GitHub Releases">
-            <div class="btn-row">
-              <button type="button" id="btn-install-github" class="btn btn-primary">Resolver e instalar desde GitHub</button>
+            <div class="gauges-grid">
+              <article class="card gauge-card">
+                <div class="gauge-header">
+                  <span class="card-title">Uso de RAM</span>
+                  <span class="badge badge-info" id="gauge-ram-badge">--%</span>
+                </div>
+                <div class="gauge-svg-wrap">
+                  <svg class="gauge-svg" viewBox="0 0 160 96" aria-hidden="true">
+                    <path class="gauge-track" d="M 20 82 A 60 60 0 0 1 140 82"></path>
+                    <path class="gauge-arc gauge-arc-primary" id="gauge-ram-arc" d="M 20 82 A 60 60 0 0 1 140 82" stroke-dasharray="188.5" stroke-dashoffset="188.5"></path>
+                  </svg>
+                  <div class="gauge-center-value" id="gauge-ram-value">--%</div>
+                </div>
+                <div class="gauge-sub" id="gauge-ram-sub">-- MB / -- MB</div>
+              </article>
+
+              <article class="card gauge-card">
+                <div class="gauge-header">
+                  <span class="card-title">ZRAM (Solo lectura)</span>
+                  <span class="badge badge-emerald" id="gauge-zram-badge">--%</span>
+                </div>
+                <div class="gauge-svg-wrap">
+                  <svg class="gauge-svg" viewBox="0 0 160 96" aria-hidden="true">
+                    <path class="gauge-track" d="M 20 82 A 60 60 0 0 1 140 82"></path>
+                    <path class="gauge-arc gauge-arc-emerald" id="gauge-zram-arc" d="M 20 82 A 60 60 0 0 1 140 82" stroke-dasharray="188.5" stroke-dashoffset="188.5"></path>
+                  </svg>
+                  <div class="gauge-center-value" id="gauge-zram-value">--%</div>
+                </div>
+                <div class="gauge-sub" id="gauge-zram-sub">-- MB / -- MB</div>
+              </article>
+
+              <article class="card gauge-card">
+                <div class="gauge-header">
+                  <span class="card-title">Carga de CPU</span>
+                  <span class="badge badge-warn" id="gauge-cpu-badge">--%</span>
+                </div>
+                <div class="gauge-svg-wrap">
+                  <svg class="gauge-svg" viewBox="0 0 160 96" aria-hidden="true">
+                    <path class="gauge-track" d="M 20 82 A 60 60 0 0 1 140 82"></path>
+                    <path class="gauge-arc gauge-arc-warn" id="gauge-cpu-arc" d="M 20 82 A 60 60 0 0 1 140 82" stroke-dasharray="188.5" stroke-dashoffset="188.5"></path>
+                  </svg>
+                  <div class="gauge-center-value" id="gauge-cpu-value">--%</div>
+                </div>
+                <div class="gauge-sub" id="gauge-cpu-sub">Procesos activos en vivo</div>
+              </article>
             </div>
-          </article>
-        </div>
-      </section>
 
-      <!-- Panel 5: Historial y Deshacer -->
-      <section role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden>
-        <div class="toolbar">
-          <h2>Bitácora de operaciones (<code>logs/operations.jsonl</code>)</h2>
-          <button type="button" id="btn-refresh-history" class="btn">Actualizar historial</button>
-        </div>
-        <div tabindex="0" role="region" aria-label="Historial de operaciones" class="table-wrapper">
-          <table>
-            <thead>
-              <tr>
-                <th>Fecha (UTC)</th>
-                <th>Acción</th>
-                <th>Objetivo</th>
-                <th>Estado</th>
-                <th>Reversión</th>
-              </tr>
-            </thead>
-            <tbody id="history-body"></tbody>
-          </table>
-        </div>
-      </section>
-    </main>
+            <div class="dashboard-split">
+              <article class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3 class="card-title">Top procesos / señales de anuncios</h3>
+                    <p class="card-desc">Los 6 paquetes con mayor impacto o señales publicitarias</p>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-go-optimizer">Ver todos →</button>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Paquete</th>
+                        <th>RAM / CPU</th>
+                        <th>Señal</th>
+                        <th>Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dashboard-top-table">
+                      <tr><td colspan="4" class="empty-cell">Ejecuta un escaneo para ver recomendaciones.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </article>
 
-    <!-- Collapsible PTY Terminal Drawer -->
-    <aside id="terminal-drawer" class="terminal-drawer" hidden aria-label="Mini terminal PTY">
-      <div class="terminal-header">
-        <div class="terminal-tabs" id="terminal-tabs" role="tablist" aria-label="Pestañas de terminal"></div>
-        <div class="terminal-presets" id="terminal-presets"></div>
-        <span id="terminal-serial-badge" class="badge badge-muted">Sin dispositivo</span>
+              <div class="dashboard-side-col">
+                <article class="card">
+                  <div class="card-header-row">
+                    <div>
+                      <h3 class="card-title">Terminal IA rápida</h3>
+                      <p class="card-desc">Abre una sesión PTY con <code>ANDROID_SERIAL</code> heredado</p>
+                    </div>
+                  </div>
+                  <div class="quick-terminal-grid" id="quick-terminal-grid">
+                    <button type="button" class="quick-terminal-btn" data-preset="bash">Bash</button>
+                    <button type="button" class="quick-terminal-btn" data-preset="opencode">Opencode</button>
+                    <button type="button" class="quick-terminal-btn" data-preset="codex">Codex</button>
+                    <button type="button" class="quick-terminal-btn" data-preset="claude">Claude</button>
+                    <button type="button" class="quick-terminal-btn" data-preset="agy">agy</button>
+                  </div>
+                </article>
+
+                <article class="card">
+                  <div class="card-header-row">
+                    <h3 class="card-title">Almacenamiento</h3>
+                  </div>
+                  <div id="dashboard-storage-list" class="stack-list">
+                    <div class="empty-cell">Sin datos de particiones aún.</div>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. OPTIMIZADOR -->
+          <section class="view-panel" id="view-optimizer" data-view-panel="optimizer" hidden>
+            <article class="card">
+              <div class="toolbar-row">
+                <div class="filter-chips" role="group" aria-label="Filtros del optimizador">
+                  <button type="button" class="chip is-active" data-opt-filter="all">Todos</button>
+                  <button type="button" class="chip" data-opt-filter="ads">Con anuncios</button>
+                  <button type="button" class="chip" data-opt-filter="heavy">Alto consumo</button>
+                  <button type="button" class="chip" data-opt-filter="user">Apps usuario</button>
+                  <button type="button" class="chip" data-opt-filter="disabled">Deshabilitadas</button>
+                </div>
+                <div class="toolbar-right">
+                  <input type="search" id="optimizer-search" class="input-field" placeholder="Buscar paquete…" aria-label="Buscar paquete" />
+                  <span class="muted-text" id="optimizer-count">0 paquetes</span>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Paquete</th>
+                      <th>Tipo</th>
+                      <th>RAM / CPU</th>
+                      <th>Señales</th>
+                      <th>Acciones controladas</th>
+                    </tr>
+                  </thead>
+                  <tbody id="optimizer-table">
+                    <tr><td colspan="5" class="empty-cell">Sin datos. Pulsa Re-escanear para analizar paquetes.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </section>
+
+          <!-- 3. ANUNCIOS -->
+          <section class="view-panel" id="view-ads" data-view-panel="ads" hidden>
+            <div class="ads-top-grid">
+              <article class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3 class="card-title">Ajustes de publicidad del sistema</h3>
+                    <p class="card-desc">Telemetría y configuración de anuncios detectada por ADB</p>
+                  </div>
+                </div>
+                <div id="ads-system-settings" class="kv-grid">
+                  <div class="empty-cell">Ejecuta un escaneo para leer ajustes de anuncios.</div>
+                </div>
+              </article>
+
+              <article class="card">
+                <div class="card-header-row">
+                  <div>
+                    <h3 class="card-title">Vigilante en vivo (ads --watch)</h3>
+                    <p class="card-desc">Detecta ventanas emergentes y actividad sospechosa en tiempo real</p>
+                  </div>
+                  <button type="button" class="btn btn-emerald btn-sm" id="btn-ads-watch-toggle">Iniciar vigilancia</button>
+                </div>
+                <div class="watch-status-line" id="ads-watch-status">Inactivo</div>
+                <div class="watch-log" id="ads-watch-log"></div>
+              </article>
+            </div>
+
+            <article class="card">
+              <div class="toolbar-row">
+                <div class="toolbar-left">
+                  <h3 class="card-title">Hallazgos de publicidad</h3>
+                  <select id="ads-confidence-filter" class="select-sm" aria-label="Filtrar por confianza">
+                    <option value="all">Todas las confianzas</option>
+                    <option value="Alta">Confianza Alta</option>
+                    <option value="Media">Confianza Media</option>
+                    <option value="Baja">Confianza Baja</option>
+                  </select>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-export-ads">Exportar JSON</button>
+              </div>
+              <div id="ads-findings-list" class="stack-list">
+                <div class="empty-cell">Sin hallazgos registrados todavía.</div>
+              </div>
+            </article>
+          </section>
+
+          <!-- 4. INSTALADOR APK -->
+          <section class="view-panel" id="view-installer" data-view-panel="installer" hidden>
+            <div class="two-col-grid">
+              <article class="card">
+                <h3 class="card-title">Instalar APK local</h3>
+                <p class="card-desc">Sube un archivo <code>.apk</code> desde tu Linux Mint e instálalo vía <code>adb install</code> con confirmación.</p>
+                <div class="dropzone" id="apk-dropzone" tabindex="0">
+                  <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                  </svg>
+                  <p>Arrastra un archivo <strong>.apk</strong> aquí o selecciónalo manualmente</p>
+                  <input type="file" id="apk-file-input" accept=".apk" hidden />
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-pick-apk">Elegir archivo APK</button>
+                </div>
+                <div class="selected-file-bar" id="selected-apk-info">Ningún archivo seleccionado</div>
+                <button type="button" class="btn btn-primary" id="btn-install-local-apk" disabled>Instalar APK seleccionado</button>
+              </article>
+
+              <article class="card">
+                <h3 class="card-title">Instalar desde GitHub Releases</h3>
+                <p class="card-desc">Pega la URL de un release en GitHub; SaludMovil inspeccionará los assets <code>.apk</code> antes de confirmar.</p>
+                <div class="input-group">
+                  <label class="sr-only" for="github-apk-url">URL de GitHub Releases</label>
+                  <input type="url" id="github-apk-url" class="input-field" placeholder="https://github.com/usuario/repo/releases/latest" />
+                  <button type="button" class="btn btn-secondary" id="btn-preview-github-apk">Verificar</button>
+                </div>
+                <div class="preview-box" id="github-preview-box">Introduce una URL de release para previsualizar el APK.</div>
+                <button type="button" class="btn btn-emerald" id="btn-install-github-apk" disabled>Descargar e instalar APK</button>
+              </article>
+            </div>
+            <article class="card">
+              <h3 class="card-title">Estado de instalación</h3>
+              <div id="install-status-box" class="muted-text">Listo para instalar paquetes en el dispositivo seleccionado.</div>
+            </article>
+          </section>
+
+          <!-- 5. HISTORIAL -->
+          <section class="view-panel" id="view-history" data-view-panel="history" hidden>
+            <article class="card">
+              <div class="toolbar-row">
+                <div class="filter-chips" role="group" aria-label="Filtros de historial">
+                  <button type="button" class="chip is-active" data-history-filter="all">Todos</button>
+                  <button type="button" class="chip" data-history-filter="reversible">Reversibles</button>
+                  <button type="button" class="chip" data-history-filter="failed">Con error / bloqueados</button>
+                </div>
+                <div class="toolbar-right">
+                  <input type="search" id="history-search" class="input-field" placeholder="Buscar en bitácora…" aria-label="Buscar en bitácora" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-history">Actualizar</button>
+                </div>
+              </div>
+              <div id="history-list" class="stack-list">
+                <div class="empty-cell">Cargando bitácora de operaciones…</div>
+              </div>
+            </article>
+          </section>
+
+          <!-- 6. TERMINAL IA -->
+          <section class="view-panel" id="view-terminal" data-view-panel="terminal" hidden>
+            <article class="card terminal-page-card">
+              <div class="toolbar-row">
+                <div class="terminal-presets-bar" id="terminal-page-presets">
+                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="bash">Bash</button>
+                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="opencode">Opencode</button>
+                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="codex">Codex</button>
+                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="claude">Claude</button>
+                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="agy">agy</button>
+                </div>
+                <div class="toolbar-right">
+                  <span class="badge badge-info" id="terminal-serial-badge">ANDROID_SERIAL: —</span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-terminal-clear">Limpiar</button>
+                </div>
+              </div>
+              <div class="terminal-tabs-bar" id="terminal-tabs-bar"></div>
+              <div class="terminal-stage" id="terminal-page-stage"></div>
+            </article>
+          </section>
+
+          <!-- 7. AJUSTES -->
+          <section class="view-panel" id="view-settings" data-view-panel="settings" hidden>
+            <div class="two-col-grid">
+              <article class="card">
+                <h3 class="card-title">Apariencia y telemetría</h3>
+                <div class="setting-row">
+                  <div>
+                    <strong>Tema de la interfaz</strong>
+                    <p class="card-desc">Respeta el tema del sistema o fíjalo en claro/oscuro.</p>
+                  </div>
+                  <div class="filter-chips" role="group" aria-label="Selector de tema">
+                    <button type="button" class="chip" data-theme-choice="light">Claro</button>
+                    <button type="button" class="chip" data-theme-choice="dark">Oscuro</button>
+                    <button type="button" class="chip is-active" data-theme-choice="system">Sistema</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div>
+                    <strong>Intervalo de refresco en vivo</strong>
+                    <p class="card-desc">Frecuencia del stream WebSocket de RAM, ZRAM, CPU y batería.</p>
+                  </div>
+                  <div class="range-wrap">
+                    <input type="range" id="setting-interval" min="1" max="15" step="1" value="3" aria-label="Intervalo de refresco en segundos" />
+                    <strong id="setting-interval-label">3 s</strong>
+                  </div>
+                </div>
+              </article>
+
+              <article class="card">
+                <h3 class="card-title">Seguridad y accesos directos</h3>
+                <div class="kv-grid" id="settings-server-info">
+                  <div class="kv-item"><span>Servidor local</span><strong>127.0.0.1 (Loopback)</strong></div>
+                  <div class="kv-item"><span>Privacidad PII</span><strong>Redacción activa</strong></div>
+                  <div class="kv-item"><span>Bitácora</span><strong>logs/operations.jsonl</strong></div>
+                </div>
+                <div class="settings-btn-row">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-mem">Extensión de memoria</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-scrcpy">Abrir scrcpy</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-wifi">Activar ADB Wi-Fi</button>
+                </div>
+              </article>
+            </div>
+          </section>
+        </main>
       </div>
-      <div id="terminal-viewport" class="terminal-viewport"></div>
+    </div>
+
+    <!-- Slide-over Quick Terminal Drawer (used when opening Terminal from outside view-terminal) -->
+    <aside class="terminal-drawer" id="terminal-drawer" hidden aria-label="Terminal rápida">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <strong>Terminal PTY</strong>
+          <span class="badge badge-info" id="drawer-serial-badge">ANDROID_SERIAL: —</span>
+        </div>
+        <div class="drawer-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-drawer-expand">Vista completa</button>
+          <button type="button" class="icon-btn" id="btn-close-drawer" aria-label="Cerrar terminal">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+          </button>
+        </div>
+      </div>
+      <div class="terminal-presets-bar" id="drawer-presets-bar">
+        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="bash">Bash</button>
+        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="opencode">Opencode</button>
+        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="codex">Codex</button>
+        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="claude">Claude</button>
+        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="agy">agy</button>
+      </div>
+      <div class="terminal-stage" id="terminal-drawer-stage"></div>
     </aside>
-  </div>
 
-  <!-- Mandatory Native Confirmation Modal -->
-  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
-    <form method="dialog" class="dialog-form">
-      <h1 id="confirm-title" class="dialog-title">Confirmar acción</h1>
-      <div id="confirm-warning" class="warn-box" hidden></div>
-      <dl class="kv-list">
-        <dt>Objetivo</dt><dd id="confirm-target"></dd>
-        <dt>Qué cambia</dt><dd id="confirm-changes"></dd>
-        <dt>Riesgo</dt><dd id="confirm-risk"></dd>
-        <dt>Comando</dt><dd><code id="confirm-command"></code></dd>
-        <dt>Reversión</dt><dd><code id="confirm-rollback"></code></dd>
-      </dl>
-      <div class="dialog-actions">
-        <button type="submit" value="cancel" class="btn" autofocus>Cancelar</button>
-        <button type="submit" value="confirm" id="confirm-accept-btn" class="btn btn-danger">Confirmar y ejecutar</button>
-      </div>
-    </form>
-  </dialog>
+    <!-- Single Shared Terminal Mount Node (moved between #terminal-page-stage and #terminal-drawer-stage) -->
+    <div id="terminal-mount" class="terminal-mount" hidden></div>
 
-  <script src="/static/vendor/xterm.js"></script>
-  <script src="/static/vendor/addon-fit.js"></script>
-  <script src="/static/terminal.js"></script>
-  <script src="/static/app.js"></script>
-</body>
+    <!-- Native Confirmation Dialog -->
+    <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+      <form method="dialog" class="dialog-body" id="confirm-form">
+        <div class="dialog-header">
+          <h2 id="confirm-title">Confirmar acción en el dispositivo</h2>
+        </div>
+        <p id="confirm-what" class="dialog-lead"></p>
+        <div class="dialog-detail">
+          <div class="dialog-label">Comando ADB a ejecutar</div>
+          <code id="confirm-command" class="code-block"></code>
+        </div>
+        <div class="dialog-detail">
+          <div class="dialog-label">Comando de reversión</div>
+          <code id="confirm-rollback" class="code-block"></code>
+        </div>
+        <div id="confirm-warning" class="dialog-warning" hidden></div>
+        <div id="confirm-reinforced-wrap" class="dialog-reinforced" hidden>
+          <label for="confirm-reinforced-input">Escribe <strong>DESINSTALAR</strong> para confirmar esta acción:</label>
+          <input type="text" id="confirm-reinforced-input" class="input-field" autocomplete="off" />
+        </div>
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-secondary" id="confirm-cancel-btn" autofocus>Cancelar</button>
+          <button type="button" class="btn btn-danger" id="confirm-accept-btn">Confirmar y ejecutar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+    <script src="/static/vendor/xterm.js"></script>
+    <script src="/static/vendor/addon-fit.js"></script>
+    <script src="/static/terminal.js"></script>
+    <script src="/static/app.js"></script>
+  </body>
 </html>

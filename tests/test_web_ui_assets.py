@@ -44,11 +44,25 @@ class TestWebUiAssets(unittest.TestCase):
             self.assertTrue(path.is_file(), f"Missing static asset: {path}")
 
         html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<meta name="color-scheme" content="dark light">', html)
+        self.assertIn('<meta name="color-scheme" content="light dark" />', html)
         self.assertIn('<dialog id="confirm-dialog"', html)
         self.assertNotIn('role="dialog"', html)
         self.assertNotIn('aria-modal', html)
         self.assertNotIn("onclick=", html.lower())
+        self.assertNotIn("cdn.tailwindcss.com", html.lower())
+        self.assertNotIn("fonts.googleapis.com", html.lower())
+        for view_id in (
+            "view-dashboard",
+            "view-optimizer",
+            "view-ads",
+            "view-installer",
+            "view-history",
+            "view-terminal",
+            "view-settings",
+        ):
+            self.assertIn(f'id="{view_id}"', html)
+        for arc_id in ("gauge-ram-arc", "gauge-zram-arc", "gauge-cpu-arc"):
+            self.assertIn(f'id="{arc_id}"', html)
 
         for js_name in ("app.js", "terminal.js"):
             js_text = (_STATIC_DIR / js_name).read_text(encoding="utf-8")
@@ -78,7 +92,7 @@ class TestWebUiAssets(unittest.TestCase):
 
                     code_ok, headers, body = await asyncio.to_thread(_get, f"{base}/?token=ui-test-token")
                     self.assertEqual(code_ok, 200)
-                    self.assertIn('<meta name="saludmovil-token" content="ui-test-token">', body)
+                    self.assertIn('<meta name="saludmovil-token" content="ui-test-token" />', body)
                     self.assertIn("Content-Security-Policy", headers)
 
                     code_js, _, xterm_body = await asyncio.to_thread(_get, f"{base}/static/vendor/xterm.js")

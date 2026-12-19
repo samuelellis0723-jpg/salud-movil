@@ -89,6 +89,36 @@ class TestCliUiAndAlias(unittest.TestCase):
 
         asyncio.run(scenario())
 
+    def test_session_file_helpers_and_desktop_launcher_assets(self) -> None:
+        import json
+        import os
+        import stat
+        from redmi_ai.cli import _remove_session_file, _write_session_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            session_path = Path(tmp) / "saludmovil" / "session.json"
+            _write_session_file(session_path, pid=12345, port=8765, url="http://127.0.0.1:8765/?token=abc")
+            self.assertTrue(session_path.is_file())
+            mode = stat.S_IMODE(os.stat(session_path).st_mode)
+            self.assertEqual(mode, 0o600)
+            payload = json.loads(session_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["pid"], 12345)
+            self.assertEqual(payload["port"], 8765)
+
+            _remove_session_file(session_path, pid=99999)
+            self.assertTrue(session_path.exists())
+            _remove_session_file(session_path, pid=12345)
+            self.assertFalse(session_path.exists())
+
+        root = Path(__file__).resolve().parent.parent
+        self.assertTrue((root / "assets" / "saludmovil.svg").is_file())
+        launch_sh = root / "scripts" / "launch-saludmovil.sh"
+        install_sh = root / "scripts" / "install-desktop-entry.sh"
+        self.assertTrue(launch_sh.is_file())
+        self.assertTrue(install_sh.is_file())
+        self.assertTrue(os.access(launch_sh, os.X_OK))
+        self.assertTrue(os.access(install_sh, os.X_OK))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -708,9 +708,10 @@ class SaludMovilServer:
     ) -> None:
         selected_id = initial_device_id
         last_device_ids: tuple[str, ...] | None = None
+        interval_seconds = float(self.telemetry_interval)
 
         async def _recv_control() -> None:
-            nonlocal selected_id
+            nonlocal selected_id, interval_seconds
             while not ws.closed:
                 msg_raw = await ws.recv_text()
                 if msg_raw is None:
@@ -719,8 +720,13 @@ class SaludMovilServer:
                     msg = json.loads(msg_raw)
                 except json.JSONDecodeError:
                     continue
-                if msg.get("type") == "select_device":
+                msg_type = msg.get("type")
+                if msg_type == "select_device":
                     selected_id = msg.get("device_id")
+                elif msg_type == "set_interval":
+                    raw_seconds = msg.get("seconds")
+                    if isinstance(raw_seconds, (int, float)) and not isinstance(raw_seconds, bool):
+                        interval_seconds = max(1.0, min(30.0, float(raw_seconds)))
 
         ctrl_task = asyncio.create_task(_recv_control())
         self._bg_tasks.add(ctrl_task)
@@ -766,7 +772,7 @@ class SaludMovilServer:
                             "message": sanitize_string(str(exc), include_sensitive=self.include_sensitive),
                         }
                     )
-                await asyncio.sleep(self.telemetry_interval)
+                await asyncio.sleep(interval_seconds)
         finally:
             ctrl_task.cancel()
             self._bg_tasks.discard(ctrl_task)
