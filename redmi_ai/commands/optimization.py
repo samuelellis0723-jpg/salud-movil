@@ -9,8 +9,10 @@ from redmi_ai.android.packages import KNOWN_AD_PACKAGES
 from redmi_ai.commands.applications import _capture_app_state
 from redmi_ai.commands.extras import (
     _capture_overlay_state,
+    _probe_user0_installed,
     build_optimizer_snapshot,
     execute_confirmed_web_action,
+    human_app_name,
     preview_web_action,
 )
 from redmi_ai.commands.inspection import run_full_inspection
@@ -153,7 +155,7 @@ def _make_suggestion_record(
     return {
         "id": f"sug_{category}_{package}",
         "package": package,
-        "app_name": _short_app_name(package),
+        "app_name": human_app_name(package),
         "is_system": is_system,
         "action": action,
         "action_label": _ACTION_LABELS.get(action, action),
@@ -164,6 +166,8 @@ def _make_suggestion_record(
         "cpu_percent": cpu_percent,
         "command": spec.get("command", ""),
         "reversible": bool(rollback),
+        "irreversible": action == "uninstall_user",
+        "warning": spec.get("warning", ""),
         "rollback_command": rollback,
         "risk_level": spec.get("risk_level", "Bajo"),
         "reinforced_warning": bool(spec.get("reinforced_warning")),
@@ -253,14 +257,16 @@ def build_optimization_suggestions(
                 selected_by_default=False,
             )
         elif ram_mb >= 180.0 or cpu_pct >= 15.0:
-            action = "disable" if is_system else "uninstall_user"
+            # Never suggest permanent uninstall_user for personal heavy_ram apps (e.g. Instagram);
+            # suggest reversible `disable` unchecked by default.
             reason = (
-                f"Alto consumo detectado en segundo plano: {ram_mb} MB de RAM y {cpu_pct}% de CPU."
+                f"Alto consumo detectado en segundo plano: {ram_mb} MB de RAM y {cpu_pct}% de CPU. "
+                "Sugerencia reversible (no borra tus datos)."
             )
             candidate = _make_suggestion_record(
                 package=package,
                 is_system=is_system,
-                action=action,
+                action="disable",
                 category="heavy_ram",
                 reason=reason,
                 confidence="Baja",
@@ -329,6 +335,21 @@ def _check_already_applied(
     if norm not in {"disable", "enable", "uninstall_user", "uninstall_system_user0"}:
         return None
 
+    if norm in {"uninstall_user", "uninstall_system_user0"}:
+        pm_installed, dumpsys_installed, app_state = _probe_user0_installed(
+            runner, serial, package, include_sensitive=include_sensitive
+        )
+        enabled = app_state.get("enabled")
+        unavail = str(app_state.get("unavailable") or "").lower()
+        not_installed = (
+            dumpsys_installed is False
+            or (pm_installed is False and dumpsys_installed is not True)
+            or (enabled is None and ("unable to find package" in unavail or "no encontrado" in unavail))
+        )
+        if not_installed:
+            return "El paquete ya estaba desinstalado para el usuario 0."
+        return None
+
     app_state = _capture_app_state(runner, serial, package, include_sensitive=include_sensitive)
     enabled = app_state.get("enabled")
     unavail = str(app_state.get("unavailable") or "").lower()
@@ -336,8 +357,6 @@ def _check_already_applied(
 
     if norm == "disable" and (enabled is False or not_installed):
         return "Ya estaba deshabilitado o no instalado para el usuario 0."
-    if norm in {"uninstall_user", "uninstall_system_user0"} and not_installed:
-        return "El paquete ya estaba desinstalado para el usuario 0."
     if norm == "enable" and enabled is True:
         return "El paquete ya estaba habilitado."
     return None

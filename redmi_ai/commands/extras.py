@@ -69,6 +69,45 @@ _RB_OVERLAY_DENY_RE = re.compile(
     r"^appops\s+set\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\s+SYSTEM_ALERT_WINDOW\s+deny$"
 )
 _GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_USER0_INSTALLED_RE = re.compile(
+    r"User\s+0:[^\n]*\binstalled=(true|false)\b", re.IGNORECASE
+)
+_HUMAN_APP_NAMES: dict[str, str] = {
+    "com.miui.msa.global": "MSA (Anuncios MIUI)",
+    "com.miui.analytics": "MIUI Analytics",
+    "com.miui.daemon": "MIUI Daemon",
+    "com.miui.videoplayer": "Mi Video",
+    "com.miui.player": "Mi Music",
+    "com.xiaomi.mipicks": "GetApps",
+    "com.miui.android.fashiongallery": "Carrusel de Fondos",
+    "com.miui.yellowpage": "Páginas Amarillas",
+    "com.xiaomi.glgm": "Game Center",
+    "com.miui.miservice": "Servicios y comentarios",
+    "com.miui.bugreport": "Informe de fallos MIUI",
+    "com.miui.hybrid": "Quick Apps",
+    "com.miui.hybrid.accessory": "Quick Apps Accessory",
+    "com.xiaomi.midrop": "ShareMe",
+    "com.facebook.appmanager": "Facebook App Manager",
+    "com.facebook.services": "Facebook Services",
+    "com.facebook.system": "Facebook App Installer",
+    "com.instagram.android": "Instagram",
+    "com.whatsapp": "WhatsApp",
+    "com.zhiliaoapp.musically": "TikTok",
+    "com.google.android.googlequicksearchbox": "Google",
+    "com.miui.calculator": "Calculadora",
+    "com.miui.notes": "Notas",
+    "com.xiaojukeji.didi.global.customer": "DiDi",
+}
+
+
+def human_app_name(package: str) -> str:
+    """Return a friendly display name for an Android package."""
+    if package in _HUMAN_APP_NAMES:
+        return _HUMAN_APP_NAMES[package]
+    tail = package.split(".")[-1] if package else ""
+    if tail in {"android", "global", "app", "mobile", "customer"} and len(package.split(".")) >= 2:
+        tail = package.split(".")[-2]
+    return tail.replace("_", " ").capitalize() if tail else package
 
 _SUPPORTED_WEB_ACTIONS = frozenset(
     {
@@ -123,66 +162,73 @@ def _build_web_action_spec(
     reinforced_warning = False
     warning = ""
 
+    app_name = human_app_name(package)
     if normalized == "disable":
         target = package
         command = f"pm disable-user --user 0 {package}" if pkg_valid else ""
         rollback_command = f"pm enable {package}" if pkg_valid else ""
-        what_changes = f"Se deshabilitará '{package}' para el usuario 0 sin borrar datos."
+        what_changes = f"Se deshabilitará {app_name} ({package}) para el usuario 0 sin borrar datos."
     elif normalized == "enable":
         target = package
         command = f"pm enable {package}" if pkg_valid else ""
         rollback_command = f"pm disable-user --user 0 {package}" if pkg_valid else ""
-        what_changes = f"Se volverá a habilitar '{package}' para el usuario 0."
+        what_changes = f"Se volverá a habilitar {app_name} ({package}) para el usuario 0."
     elif normalized == "revoke_permission":
         target = f"{package}:{permission}"
         command = f"pm revoke {package} {permission}" if valid_both else ""
         rollback_command = f"pm grant {package} {permission}" if valid_both else ""
-        what_changes = f"Se revocará el permiso '{permission}' de '{package}'."
+        what_changes = f"Se revocará el permiso '{permission}' de {app_name} ({package})."
     elif normalized == "grant_permission":
         target = f"{package}:{permission}"
         command = f"pm grant {package} {permission}" if valid_both else ""
         rollback_command = f"pm revoke {package} {permission}" if valid_both else ""
-        what_changes = f"Se restaurará el permiso '{permission}' para '{package}'."
+        what_changes = f"Se restaurará el permiso '{permission}' para {app_name} ({package})."
     elif normalized == "revoke_overlay":
         target = f"{package}:SYSTEM_ALERT_WINDOW"
         command = f"appops set {package} SYSTEM_ALERT_WINDOW deny" if pkg_valid else ""
         rollback_command = f"appops set {package} SYSTEM_ALERT_WINDOW allow" if pkg_valid else ""
-        what_changes = f"Se denegará el permiso de superposición (SYSTEM_ALERT_WINDOW) de '{package}'."
+        what_changes = f"Se denegará el permiso de superposición (SYSTEM_ALERT_WINDOW) de {app_name} ({package})."
     elif normalized == "grant_overlay":
         target = f"{package}:SYSTEM_ALERT_WINDOW"
         command = f"appops set {package} SYSTEM_ALERT_WINDOW allow" if pkg_valid else ""
         rollback_command = f"appops set {package} SYSTEM_ALERT_WINDOW deny" if pkg_valid else ""
-        what_changes = f"Se permitirá nuevamente la superposición (SYSTEM_ALERT_WINDOW) para '{package}'."
+        what_changes = f"Se permitirá nuevamente la superposición (SYSTEM_ALERT_WINDOW) para {app_name} ({package})."
     elif normalized == "uninstall_user":
         target = package
         command = f"pm uninstall {package}" if pkg_valid else ""
         rollback_command = ""
-        what_changes = f"Se desinstalará la aplicación de usuario '{package}' y sus datos."
-        warning = "Desinstalación de aplicación de usuario: requerirá reinstalar el APK para recuperarla."
+        reinforced_warning = True
+        what_changes = (
+            f"⚠️ Esto desinstalará la aplicación {app_name} ({package}) "
+            "y borrará sus datos de forma permanente."
+        )
+        warning = what_changes
     elif normalized == "uninstall_system_user0":
         target = package
         command = f"pm uninstall -k --user 0 {package}" if pkg_valid else ""
         rollback_command = f"cmd package install-existing {package}" if pkg_valid else ""
-        what_changes = f"Se desinstalará la app de sistema no crítica '{package}' solo para el usuario 0 (conservando caché/datos)."
         reinforced_warning = True
-        warning = (
-            "ADVERTENCIA REFORZADA: Es una app de sistema. Aunque es reversible con "
-            f"'{rollback_command}', algunas funciones integradas del fabricante podrían dejar de responder."
+        what_changes = (
+            f"⚠️ Esto quitará la app del sistema {app_name} ({package}) "
+            "para tu usuario (reversible desde Historial)."
         )
+        warning = what_changes
     else:  # install_existing
         target = package
         command = f"cmd package install-existing {package}" if pkg_valid else ""
         rollback_command = f"pm uninstall -k --user 0 {package}" if pkg_valid else ""
-        what_changes = f"Se reinstalará el paquete del sistema '{package}' para el usuario 0."
+        what_changes = f"Se reinstalará el paquete del sistema {app_name} ({package}) para el usuario 0."
 
     return {
         "allowed": decision.allowed,
         "action": normalized,
         "target": target,
         "package": package,
+        "app_name": app_name,
         "permission": permission,
         "command": command,
         "rollback_command": rollback_command,
+        "irreversible": normalized == "uninstall_user",
         "risk_level": decision.risk_level,
         "policy_reason": decision.reason,
         "what_changes": what_changes,
@@ -237,6 +283,41 @@ def _is_system_package(runner: AdbRunner, serial: str, package: str) -> bool | N
     return None
 
 
+def _probe_user0_installed(
+    runner: AdbRunner,
+    serial: str,
+    package: str,
+    *,
+    include_sensitive: bool,
+) -> tuple[bool | None, bool | None, dict[str, Any]]:
+    pm_installed: bool | None = None
+    try:
+        pm_res = runner.shell(f"pm list packages --user 0 {package}", serial=serial)
+        if pm_res.returncode == 0:
+            pm_installed = package in _parse_pm_packages(pm_res.stdout)
+    except AdbError:
+        pm_installed = None
+
+    dumpsys_installed: bool | None = None
+    state = _capture_app_state(runner, serial, package, include_sensitive=include_sensitive)
+    try:
+        dump_res = runner.shell(f"dumpsys package {package}", serial=serial)
+        combined = f"{dump_res.stderr}\n{dump_res.stdout}"
+        low = combined.lower()
+        if "unable to find package" in low or "no encontrado" in low:
+            dumpsys_installed = False
+        else:
+            m = _USER0_INSTALLED_RE.search(dump_res.stdout)
+            if m:
+                dumpsys_installed = m.group(1).lower() == "true"
+            elif state.get("enabled") is True:
+                dumpsys_installed = True
+    except AdbError:
+        pass
+
+    return pm_installed, dumpsys_installed, state
+
+
 def _verify_web_state(
     runner: AdbRunner,
     serial: str,
@@ -267,16 +348,26 @@ def _verify_web_state(
             return False, state
         return granted is expected, state
 
+    if action in {"uninstall_user", "uninstall_system_user0", "install_existing"}:
+        pm_installed, dumpsys_installed, state = _probe_user0_installed(
+            runner, serial, package, include_sensitive=include_sensitive
+        )
+        enabled = state.get("enabled")
+        if action in {"uninstall_user", "uninstall_system_user0"}:
+            verified = (pm_installed is False) or (dumpsys_installed is False) or (enabled is False)
+            state["installed_user0"] = not verified if verified else dumpsys_installed
+            return verified, state
+        # install_existing
+        verified = (pm_installed is True) or (dumpsys_installed is True and enabled is not False)
+        state["installed_user0"] = verified
+        return verified, state
+
     state = _capture_app_state(runner, serial, package, include_sensitive=include_sensitive)
     enabled = state.get("enabled")
     if action == "disable":
         return (enabled is False if enabled is not None else False), state
-    if action in {"enable", "install_existing"}:
+    if action == "enable":
         return (enabled is True if enabled is not None else False), state
-    if action in {"uninstall_user", "uninstall_system_user0"}:
-        unavail = str(state.get("unavailable") or "").lower()
-        gone = enabled is None and ("unable to find package" in unavail or "no encontrado" in unavail)
-        return (gone or enabled is False), state
     return False, state
 
 

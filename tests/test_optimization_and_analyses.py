@@ -167,6 +167,80 @@ class TestOptimizationAndAnalyses(unittest.TestCase):
         self.assertEqual(google_app["action"], "revoke_overlay")
         self.assertFalse(google_app["selected_by_default"])
 
+        heavy = next(s for s in sugs if s["package"] == "com.example.heavy")
+        self.assertEqual(heavy["category"], "heavy_ram")
+        self.assertEqual(heavy["action"], "disable")
+        self.assertFalse(heavy["selected_by_default"])
+        self.assertTrue(heavy["reversible"])
+        self.assertFalse(heavy["irreversible"])
+
+    def test_hyperos_uninstall_verification_with_installed_false_and_warnings(self) -> None:
+        from redmi_ai.commands.extras import execute_confirmed_web_action, preview_web_action
+
+        class _HyperOsRunner(AdbRunner):
+            def __init__(self) -> None:
+                self.installed = True
+
+            def list_devices(self) -> list[AdbDevice]:
+                return [AdbDevice("HYPEROS1234", "device", "Redmi 13C")]
+
+            def resolve_serial(self, requested: str | None = None) -> str:
+                return "HYPEROS1234"
+
+            def run(self, args: list[str], timeout: float = 15.0) -> AdbResult:
+                return AdbResult(0, "", "")
+
+            def shell(self, command: str, serial: str | None = None, timeout: float = 15.0) -> AdbResult:
+                if command == "pm uninstall -k --user 0 com.miui.msa.global":
+                    self.installed = False
+                    return AdbResult(0, "Success\n", "")
+                if command == "cmd package install-existing com.miui.msa.global":
+                    self.installed = True
+                    return AdbResult(0, "Package com.miui.msa.global installed for user: 0\n", "")
+                if command == "pm list packages --user 0 com.miui.msa.global":
+                    return AdbResult(0, "package:com.miui.msa.global\n" if self.installed else "", "")
+                if command == "dumpsys package com.miui.msa.global":
+                    if self.installed:
+                        return AdbResult(0, "Package [com.miui.msa.global]\n  User 0: installed=true enabled=1\n", "")
+                    # HyperOS keeps dumpsys entry with enabled=0 and installed=false
+                    return AdbResult(0, "Package [com.miui.msa.global]\n  User 0: installed=false enabled=0\n", "")
+                return AdbResult(0, "", "")
+
+        p_user = preview_web_action("uninstall_user", "com.instagram.android")
+        self.assertTrue(p_user["irreversible"])
+        self.assertTrue(p_user["reinforced_warning"])
+        self.assertIn("Instagram", p_user["warning"])
+        self.assertIn("borrará sus datos de forma permanente", p_user["warning"])
+
+        p_sys = preview_web_action("uninstall_system_user0", "com.miui.msa.global")
+        self.assertFalse(p_sys["irreversible"])
+        self.assertIn("reversible desde Historial", p_sys["warning"])
+
+        runner = _HyperOsRunner()
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = AuditLogger(Path(tmp))
+            res = execute_confirmed_web_action(
+                runner,
+                "HYPEROS1234",
+                "uninstall_system_user0",
+                "com.miui.msa.global",
+                confirmed=True,
+                audit=audit,
+            )
+            self.assertEqual(res["status"], "executed")
+            self.assertTrue(res["verified"])
+
+            rb = execute_confirmed_web_action(
+                runner,
+                "HYPEROS1234",
+                "install_existing",
+                "com.miui.msa.global",
+                confirmed=True,
+                audit=audit,
+            )
+            self.assertEqual(rb["status"], "executed")
+            self.assertTrue(rb["verified"])
+
     def test_execute_batch_requires_confirmation_skips_applied_and_logs_error(self) -> None:
         runner = _MockAdbRunner(fail_disable_pkgs={"com.xiaomi.glgm"})
         runner.disabled.add("com.miui.notes")

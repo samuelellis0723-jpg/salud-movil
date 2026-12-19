@@ -704,14 +704,31 @@
     }
   }
 
-  function openConfirmDialog({ title, what, command, rollback, risk, requireTyped }) {
+  function _uninstallWarningText(action, appName, pkg) {
+    const label = appName || pkg || "esta app";
+    if (action === "uninstall_user") {
+      return `⚠️ Esto desinstalará la aplicación ${label} (${pkg}) y borrará sus datos de forma permanente.`;
+    }
+    if (action === "uninstall_system_user0") {
+      return `⚠️ Esto quitará la app del sistema ${label} (${pkg}) para tu usuario (reversible desde Historial).`;
+    }
+    return "";
+  }
+
+  function openConfirmDialog({ title, what, command, rollback, risk, requireTyped, isUninstall = false, irreversible = false }) {
     const dialog = $("confirm-dialog");
     dialog.returnValue = "";
     $("modal-title").textContent = title || "Confirmación Segura";
     $("modal-change").textContent = what || "";
-    $("modal-risk").textContent = risk || "";
+    const riskEl = $("modal-risk");
+    riskEl.textContent = risk || "";
+    riskEl.className = isUninstall
+      ? "rounded-md bg-light-error-container text-light-on-error-container px-2.5 py-2 font-body text-body-sm font-medium"
+      : "font-body text-body-sm text-on-warning-container";
     $("modal-command").textContent = command || "";
-    $("modal-rollback").textContent = rollback || "No reversible automáticamente";
+    $("modal-rollback").textContent = irreversible
+      ? "⚠️ ACCIÓN IRREVERSIBLE (no se puede deshacer desde Historial; requiere reinstalar el APK)"
+      : rollback || "No reversible automáticamente";
 
     const reinfWrap = $("modal-reinforced-wrap");
     const reinfInput = $("modal-reinforced-input");
@@ -771,13 +788,17 @@
         showToast(preview.policy_reason || "Acción bloqueada por política de seguridad.");
         return;
       }
+      const isUninstall = action === "uninstall_user" || action === "uninstall_system_user0";
+      const explicitWarn = _uninstallWarningText(action, preview.app_name || target, target);
       const ok = await openConfirmDialog({
         title: `Confirmación Segura (${action})`,
         what: preview.what_changes || `Se ejecutará ${action} sobre ${target}.`,
-        risk: preview.reinforced_warning || preview.warning || `Nivel de riesgo: ${preview.risk_level || "Bajo"}`,
+        risk: explicitWarn || preview.warning || `Nivel de riesgo: ${preview.risk_level || "Bajo"}`,
         command: preview.command,
         rollback: preview.rollback_command,
         requireTyped: Boolean(preview.reinforced_warning),
+        isUninstall,
+        irreversible: Boolean(preview.irreversible || action === "uninstall_user"),
       });
       if (!ok) return;
 
@@ -1663,25 +1684,50 @@
       top.className = "flex flex-wrap items-center justify-between gap-1";
       const title = document.createElement("span");
       title.className = "font-title text-title-md text-light-on-surface";
-      title.textContent = `${s.action_label}: ${s.package}`;
+      title.textContent = `${s.action_label}: ${s.app_name || s.package} (${s.package})`;
+      const badgesWrap = document.createElement("div");
+      badgesWrap.className = "flex items-center gap-1.5";
+      const revBadge = document.createElement("span");
+      const isIrrev = Boolean(s.irreversible || s.action === "uninstall_user");
+      revBadge.className = isIrrev
+        ? "px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm"
+        : "px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm";
+      revBadge.textContent = isIrrev ? "Irreversible" : "Reversible";
       const conf = document.createElement("span");
       conf.className = "font-label text-label-sm text-light-on-surface-variant";
       conf.textContent = `${_categoryLabel(s.category)} • ${s.confidence}`;
-      top.append(title, conf);
+      badgesWrap.append(revBadge, conf);
+      top.append(title, badgesWrap);
 
       const reason = document.createElement("p");
       reason.className = "font-body text-body-sm text-light-on-surface-variant";
       reason.textContent = s.reason;
+
+      const uninstallWarnText = _uninstallWarningText(s.action, s.app_name || s.package, s.package);
+      let warnBanner = null;
+      if (uninstallWarnText) {
+        warnBanner = document.createElement("p");
+        warnBanner.className = "rounded-sm bg-light-error-container text-light-on-error-container px-2.5 py-1.5 font-body text-body-sm font-medium";
+        warnBanner.textContent = uninstallWarnText;
+      }
 
       const cmdCode = document.createElement("code");
       cmdCode.className = "font-mono text-mono-sm text-light-on-surface-variant break-all";
       cmdCode.textContent = s.command ? `Comando: ${s.command}` : "";
 
       const rb = document.createElement("code");
-      rb.className = "font-mono text-mono-sm text-light-primary break-all";
-      rb.textContent = s.rollback_command ? `Rollback: ${s.rollback_command}` : "Sin rollback automático";
+      rb.className = isIrrev
+        ? "font-mono text-mono-sm text-light-error break-all"
+        : "font-mono text-mono-sm text-light-primary break-all";
+      rb.textContent = s.rollback_command
+        ? `Rollback: ${s.rollback_command}`
+        : "⚠️ Irreversible desde Historial (requiere reinstalar APK)";
 
-      body.append(top, reason, cmdCode, rb);
+      if (warnBanner) {
+        body.append(top, warnBanner, reason, cmdCode, rb);
+      } else {
+        body.append(top, reason, cmdCode, rb);
+      }
       row.append(cb, body);
       return row;
     });
