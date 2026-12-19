@@ -602,6 +602,85 @@
     renderHistoryTable();
   }
 
+  function _isHistorySuccess(status) {
+    return status === "executed" || status === "ok" || status === "success";
+  }
+
+  function _buildHistoryStatusBadge(entry) {
+    const status = String(entry.status || "");
+    const errText =
+      entry.error ||
+      (entry.previous_state && (entry.previous_state.error || entry.previous_state.policy_reason)) ||
+      "";
+    const span = document.createElement("span");
+    const base = "inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-label text-label-sm whitespace-nowrap";
+
+    if (_isHistorySuccess(status)) {
+      span.className = `${base} bg-success-container text-on-success-container`;
+      span.appendChild(makeIcon("check_circle", "text-[16px]"));
+      const txt = document.createElement("span");
+      txt.textContent = "Completada";
+      span.appendChild(txt);
+      return span;
+    }
+
+    if (status === "failed") {
+      span.className = `${base} bg-light-error-container text-light-on-error-container`;
+      if (errText) span.title = String(errText);
+      span.appendChild(makeIcon("warning", "text-[16px]"));
+      const txt = document.createElement("span");
+      txt.textContent = "Fallida";
+      span.appendChild(txt);
+      return span;
+    }
+
+    if (status === "blocked_by_policy") {
+      span.className = `${base} bg-warning-container text-on-warning-container`;
+      if (errText) span.title = String(errText);
+      span.appendChild(makeIcon("lock", "text-[16px]"));
+      const txt = document.createElement("span");
+      txt.textContent = "Bloqueada";
+      span.appendChild(txt);
+      return span;
+    }
+
+    if (status === "aborted_non_interactive") {
+      span.className = `${base} bg-warning-container text-on-warning-container`;
+      if (errText) span.title = String(errText);
+      span.appendChild(makeIcon("warning", "text-[16px]"));
+      const txt = document.createElement("span");
+      txt.textContent = "Abortada (sin TTY)";
+      span.appendChild(txt);
+      return span;
+    }
+
+    if (status === "skipped") {
+      span.className = `${base} bg-light-surface-container text-light-on-surface-variant`;
+      span.appendChild(makeIcon("info", "text-[16px]"));
+      const txt = document.createElement("span");
+      txt.textContent = "Omitida";
+      span.appendChild(txt);
+      return span;
+    }
+
+    if (status === "confirmation_required") {
+      span.className = `${base} bg-warning-container text-on-warning-container`;
+      span.appendChild(makeIcon("info", "text-[16px]"));
+      const txt = document.createElement("span");
+      txt.textContent = "Sin confirmar";
+      span.appendChild(txt);
+      return span;
+    }
+
+    span.className = `${base} bg-light-surface-container text-light-on-surface-variant`;
+    if (errText) span.title = String(errText);
+    span.appendChild(makeIcon("info", "text-[16px]"));
+    const txt = document.createElement("span");
+    txt.textContent = status || "—";
+    span.appendChild(txt);
+    return span;
+  }
+
   function renderHistoryTable() {
     const tbody = $("operations-tbody");
     const q = state.historyQuery.trim().toLowerCase();
@@ -611,7 +690,7 @@
         if (!hay.includes(q)) return false;
       }
       if (state.historyFilter === "reversible") return Boolean(entry.can_rollback && entry.rollback_command);
-      if (state.historyFilter === "failed") return entry.status !== "ok" && entry.status !== "success";
+      if (state.historyFilter === "failed") return !_isHistorySuccess(entry.status);
       return true;
     });
 
@@ -645,7 +724,7 @@
 
       const tdOp = document.createElement("td");
       tdOp.className = "py-3.5 px-3";
-      const ok = entry.status === "ok" || entry.status === "success";
+      const ok = _isHistorySuccess(entry.status);
       const badge = document.createElement("span");
       badge.className = ok
         ? "inline-flex items-center px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm whitespace-nowrap"
@@ -665,6 +744,9 @@
 
       const tdAct = document.createElement("td");
       tdAct.className = "py-3.5 px-3 text-right whitespace-nowrap";
+      const actWrap = document.createElement("div");
+      actWrap.className = "inline-flex items-center justify-end gap-2";
+      actWrap.appendChild(_buildHistoryStatusBadge(entry));
       if (entry.can_rollback && entry.rollback_command) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -677,13 +759,9 @@
           ev.stopPropagation();
           runRollback(entry);
         });
-        tdAct.appendChild(btn);
-      } else {
-        const span = document.createElement("span");
-        span.className = "font-label text-label-sm text-light-on-surface-variant";
-        span.textContent = entry.status || "—";
-        tdAct.appendChild(span);
+        actWrap.appendChild(btn);
       }
+      tdAct.appendChild(actWrap);
 
       tr.append(tdTime, tdOp, tdPkg, tdAct);
       return tr;

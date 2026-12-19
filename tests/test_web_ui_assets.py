@@ -109,6 +109,12 @@ class TestWebUiAssets(unittest.TestCase):
         self.assertIn("revoke_overlay", app_js)
         self.assertIn("focus_transition", app_js)
         self.assertIn("package: target", app_js)
+        self.assertIn("_buildHistoryStatusBadge", app_js)
+        self.assertIn("Completada", app_js)
+        self.assertIn("Fallida", app_js)
+        self.assertIn("Bloqueada", app_js)
+        self.assertIn("check_circle", app_js)
+        self.assertIn("inline-flex items-center justify-end gap-2", app_js)
 
     def test_server_serves_index_and_vendored_xterm_with_csp(self) -> None:
         def _get(url: str) -> tuple[int, dict[str, str], str]:
