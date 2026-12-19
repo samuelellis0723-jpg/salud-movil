@@ -68,6 +68,27 @@ _RB_OVERLAY_ALLOW_RE = re.compile(
 _RB_OVERLAY_DENY_RE = re.compile(
     r"^appops\s+set\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\s+SYSTEM_ALERT_WINDOW\s+deny$"
 )
+_RB_BG_ALLOW_RE = re.compile(
+    r"^appops\s+set\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\s+RUN_ANY_IN_BACKGROUND\s+allow$"
+)
+_RB_BG_IGNORE_RE = re.compile(
+    r"^appops\s+set\s+([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\s+RUN_ANY_IN_BACKGROUND\s+ignore$"
+)
+_ANIMATION_SCALE_KEYS: tuple[str, ...] = (
+    "window_animation_scale",
+    "transition_animation_scale",
+    "animator_duration_scale",
+)
+_ANIMATION_SCALE_FAST_CMD = (
+    "settings put global window_animation_scale 0.5 && "
+    "settings put global transition_animation_scale 0.5 && "
+    "settings put global animator_duration_scale 0.5"
+)
+_ANIMATION_SCALE_RESET_CMD = (
+    "settings put global window_animation_scale 1.0 && "
+    "settings put global transition_animation_scale 1.0 && "
+    "settings put global animator_duration_scale 1.0"
+)
 _GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _USER0_INSTALLED_RE = re.compile(
     r"User\s+0:[^\n]*\binstalled=(true|false)\b", re.IGNORECASE
@@ -97,6 +118,18 @@ _HUMAN_APP_NAMES: dict[str, str] = {
     "com.miui.calculator": "Calculadora",
     "com.miui.notes": "Notas",
     "com.xiaojukeji.didi.global.customer": "DiDi",
+    "com.lemon.lvoverseas": "CapCut",
+    "com.adobe.scan.android": "Adobe Scan",
+    "com.chess": "Chess",
+    "com.ubercab.eats": "Uber Eats",
+    "com.google.android.gm": "Gmail",
+    "com.android.chrome": "Chrome",
+    "com.google.android.youtube": "YouTube",
+    "com.openai.chatgpt": "ChatGPT",
+    "org.telegram.messenger": "Telegram",
+    "com.microsoft.teams": "Microsoft Teams",
+    "com.life360.android.safetymapd": "Life360",
+    "com.google.android.apps.messaging": "Mensajes",
 }
 
 
@@ -120,6 +153,12 @@ _SUPPORTED_WEB_ACTIONS = frozenset(
         "uninstall_user",
         "uninstall_system_user0",
         "install_existing",
+        "force_stop",
+        "restrict_background",
+        "allow_background",
+        "trim_caches",
+        "animation_scale",
+        "animation_scale_reset",
     }
 )
 
@@ -135,6 +174,9 @@ def _build_web_action_spec(
     if normalized not in _SUPPORTED_WEB_ACTIONS:
         raise ValueError(f"Acción no soportada: {action!r}")
 
+    if normalized in {"trim_caches", "animation_scale", "animation_scale_reset"} and not package:
+        package = "system"
+
     if normalized == "revoke_permission" and permission == "android.permission.SYSTEM_ALERT_WINDOW":
         normalized = "revoke_overlay"
         permission = None
@@ -144,7 +186,11 @@ def _build_web_action_spec(
 
     effective_reason = _normalize_reason(reason)
     decision: PolicyDecision = evaluate_package_action(package, normalized)
-    pkg_valid = _is_valid_package(package)
+    pkg_valid = (
+        package == "system"
+        if normalized in {"trim_caches", "animation_scale", "animation_scale_reset"}
+        else _is_valid_package(package)
+    )
     needs_perm = normalized in {"revoke_permission", "grant_permission"}
     perm_valid = (
         permission is not None and _is_valid_permission(permission)
@@ -213,6 +259,48 @@ def _build_web_action_spec(
             "para tu usuario (reversible desde Historial)."
         )
         warning = what_changes
+    elif normalized == "force_stop":
+        target = package
+        command = f"am force-stop {package}" if pkg_valid else ""
+        rollback_command = ""
+        what_changes = (
+            f"Se cerrará {app_name} ({package}) en segundo plano para liberar RAM "
+            "sin borrar datos ni deshabilitarla."
+        )
+    elif normalized == "restrict_background":
+        target = f"{package}:RUN_ANY_IN_BACKGROUND"
+        command = f"appops set {package} RUN_ANY_IN_BACKGROUND ignore" if pkg_valid else ""
+        rollback_command = f"appops set {package} RUN_ANY_IN_BACKGROUND allow" if pkg_valid else ""
+        what_changes = (
+            f"Se restringirá la ejecución en segundo plano de {app_name} ({package}) "
+            "(reversible desde Historial)."
+        )
+    elif normalized == "allow_background":
+        target = f"{package}:RUN_ANY_IN_BACKGROUND"
+        command = f"appops set {package} RUN_ANY_IN_BACKGROUND allow" if pkg_valid else ""
+        rollback_command = f"appops set {package} RUN_ANY_IN_BACKGROUND ignore" if pkg_valid else ""
+        what_changes = f"Se volverá a permitir la ejecución en segundo plano de {app_name} ({package})."
+    elif normalized == "trim_caches":
+        target = "system:caches"
+        command = "pm trim-caches 1000M"
+        rollback_command = ""
+        what_changes = (
+            "Se limpiará la caché temporal del sistema (hasta 1000M) "
+            "sin borrar archivos ni datos personales."
+        )
+    elif normalized == "animation_scale":
+        target = "system:animations"
+        command = _ANIMATION_SCALE_FAST_CMD
+        rollback_command = _ANIMATION_SCALE_RESET_CMD
+        what_changes = (
+            "Se ajustarán las 3 escalas de animación de Android a 0.5x para mayor fluidez visual "
+            "(reversible a 1.0x desde Historial)."
+        )
+    elif normalized == "animation_scale_reset":
+        target = "system:animations"
+        command = _ANIMATION_SCALE_RESET_CMD
+        rollback_command = _ANIMATION_SCALE_FAST_CMD
+        what_changes = "Se restaurarán las 3 escalas de animación de Android a su valor estándar (1.0x)."
     else:  # install_existing
         target = package
         command = f"cmd package install-existing {package}" if pkg_valid else ""
@@ -271,6 +359,44 @@ def _capture_overlay_state(
     if "deny" in combined or "ignore" in combined or "default" in combined:
         return {"allowed": False, "source": "appops_get", "unavailable": None}
     return {"allowed": None, "source": "appops_get", "unavailable": "Estado appops no reconocido"}
+
+
+def _capture_background_state(
+    runner: AdbRunner, serial: str, package: str, *, include_sensitive: bool
+) -> dict[str, Any]:
+    try:
+        res = runner.shell(f"appops get {package} RUN_ANY_IN_BACKGROUND", serial=serial)
+    except AdbError as exc:
+        return {
+            "allowed": None,
+            "source": "appops_get",
+            "unavailable": sanitize_string(str(exc), include_sensitive=include_sensitive, raw_serial=serial),
+        }
+    combined = f"{res.stderr}\n{res.stdout}".lower()
+    if "ignore" in combined or "deny" in combined:
+        return {"allowed": False, "source": "appops_get", "unavailable": None}
+    if "allow" in combined or "default" in combined:
+        return {"allowed": True, "source": "appops_get", "unavailable": None}
+    return {"allowed": None, "source": "appops_get", "unavailable": "Estado appops no reconocido"}
+
+
+def _capture_animation_scales(
+    runner: AdbRunner, serial: str, *, include_sensitive: bool
+) -> dict[str, Any]:
+    scales: dict[str, float | None] = {}
+    for key in _ANIMATION_SCALE_KEYS:
+        try:
+            res = runner.shell(f"settings get global {key}", serial=serial)
+            raw = (res.stdout or "").strip()
+            scales[key] = float(raw) if raw and raw != "null" else None
+        except (AdbError, ValueError):
+            scales[key] = None
+    missing = any(val is None for val in scales.values())
+    return {
+        "scales": scales,
+        "source": "settings_global",
+        "unavailable": "Escalas no disponibles" if missing else None,
+    }
 
 
 def _is_system_package(runner: AdbRunner, serial: str, package: str) -> bool | None:
@@ -361,6 +487,29 @@ def _verify_web_state(
         verified = (pm_installed is True) or (dumpsys_installed is True and enabled is not False)
         state["installed_user0"] = verified
         return verified, state
+
+    if action == "force_stop":
+        return True, {"stopped": True}
+
+    if action == "trim_caches":
+        return True, {"trimmed": True}
+
+    if action in {"restrict_background", "allow_background"}:
+        state = _capture_background_state(runner, serial, package, include_sensitive=include_sensitive)
+        expected = action == "allow_background"
+        allowed = state.get("allowed")
+        if allowed is None:
+            return False, state
+        return allowed is expected, state
+
+    if action in {"animation_scale", "animation_scale_reset"}:
+        state = _capture_animation_scales(runner, serial, include_sensitive=include_sensitive)
+        target_scale = 0.5 if action == "animation_scale" else 1.0
+        scales = state.get("scales") or {}
+        if any(scales.get(k) is None for k in _ANIMATION_SCALE_KEYS):
+            return False, state
+        ok = all(abs(float(scales[k]) - target_scale) < 1e-6 for k in _ANIMATION_SCALE_KEYS)
+        return ok, state
 
     state = _capture_app_state(runner, serial, package, include_sensitive=include_sensitive)
     enabled = state.get("enabled")
@@ -454,6 +603,16 @@ def execute_confirmed_web_action(
         prev_state = _capture_overlay_state(
             runner, serial, spec["package"], include_sensitive=include_sensitive
         )
+    elif spec["action"] in {"restrict_background", "allow_background"}:
+        prev_state = _capture_background_state(
+            runner, serial, spec["package"], include_sensitive=include_sensitive
+        )
+    elif spec["action"] in {"animation_scale", "animation_scale_reset"}:
+        prev_state = _capture_animation_scales(
+            runner, serial, include_sensitive=include_sensitive
+        )
+    elif spec["action"] == "trim_caches":
+        prev_state = {"scope": "system"}
     elif spec["action"] in {"revoke_permission", "grant_permission"}:
         assert isinstance(spec["permission"], str)
         prev_state = _capture_permission_state(
@@ -468,7 +627,15 @@ def execute_confirmed_web_action(
     )
 
     try:
-        res = runner.shell(spec["command"], serial=serial)
+        if spec["action"] in {"animation_scale", "animation_scale_reset"}:
+            target_scale = "0.5" if spec["action"] == "animation_scale" else "1.0"
+            res = AdbResult(0, "", "")
+            for key in _ANIMATION_SCALE_KEYS:
+                res = runner.shell(f"settings put global {key} {target_scale}", serial=serial)
+                if _write_command_failure(res) is not None:
+                    break
+        else:
+            res = runner.shell(spec["command"], serial=serial)
     except AdbError as exc:
         err_msg = sanitize_string(
             f"{exc} {exc.hint}".strip(), include_sensitive=include_sensitive, raw_serial=serial
@@ -565,7 +732,15 @@ def parse_rollback_command(rollback_command: str) -> tuple[str, str, str | None]
     if not isinstance(rollback_command, str):
         return None
     cleaned = rollback_command.strip()
-    if not cleaned or any(ch in cleaned for ch in (";", "&", "|", "`", "$", "\n", "\r")):
+    if not cleaned:
+        return None
+
+    if cleaned == _ANIMATION_SCALE_RESET_CMD:
+        return ("animation_scale_reset", "system", None)
+    if cleaned == _ANIMATION_SCALE_FAST_CMD:
+        return ("animation_scale", "system", None)
+
+    if any(ch in cleaned for ch in (";", "&", "|", "`", "$", "\n", "\r")):
         return None
 
     for pattern, action in (
@@ -574,6 +749,8 @@ def parse_rollback_command(rollback_command: str) -> tuple[str, str, str | None]
         (_RB_INSTALL_EXISTING_RE, "install_existing"),
         (_RB_OVERLAY_ALLOW_RE, "grant_overlay"),
         (_RB_OVERLAY_DENY_RE, "revoke_overlay"),
+        (_RB_BG_ALLOW_RE, "allow_background"),
+        (_RB_BG_IGNORE_RE, "restrict_background"),
     ):
         match = pattern.fullmatch(cleaned)
         if match:

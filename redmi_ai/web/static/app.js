@@ -170,6 +170,14 @@
     $("dash-battery-temp").textContent = t.battery_temp_c != null ? `${t.battery_temp_c}°C` : "--°C";
     const tempGood = t.battery_temp_c == null || t.battery_temp_c < 42;
     $("dash-battery-health-text").textContent = tempGood ? "Salud: Excelente" : "Temperatura alta";
+
+    const optFreeRam = $("opt-free-ram-now");
+    if (optFreeRam) {
+      optFreeRam.textContent =
+        t.ram_available_mb != null && t.ram_total_mb != null
+          ? `${t.ram_available_mb} MB libres de ${t.ram_total_mb} MB`
+          : "-- MB";
+    }
   }
 
   function renderDevices(devices) {
@@ -728,7 +736,7 @@
     $("modal-command").textContent = command || "";
     $("modal-rollback").textContent = irreversible
       ? "⚠️ ACCIÓN IRREVERSIBLE (no se puede deshacer desde Historial; requiere reinstalar el APK)"
-      : rollback || "No reversible automáticamente";
+      : rollback || "No requiere reversión (no deshabilita ni borra datos)";
 
     const reinfWrap = $("modal-reinforced-wrap");
     const reinfInput = $("modal-reinforced-input");
@@ -1336,7 +1344,20 @@
         renderOptimizerSuggestions();
       });
     });
-    $("btn-optimize-all").addEventListener("click", openBatchOptimizeModal);
+    $("btn-free-ram-now").addEventListener("click", () => {
+      const ramSugs = (state.suggestions || []).filter(
+        (s) => s.section === "ram" || s.category === "heavy_ram"
+      );
+      openBatchOptimizeModal(ramSugs, "Liberar RAM en segundo plano");
+    });
+    $("btn-trim-caches").addEventListener("click", () => previewAndRunAction("trim_caches", "system"));
+    $("btn-anim-scale").addEventListener("click", () => previewAndRunAction("animation_scale", "system"));
+    $("btn-optimize-all").addEventListener("click", () => {
+      const adsSugs = (state.suggestions || []).filter(
+        (s) => s.section !== "ram" && s.category !== "heavy_ram"
+      );
+      openBatchOptimizeModal(adsSugs, "Optimizar Publicidad y Bloatware");
+    });
 
     // Página Análisis
     $("btn-run-analysis").addEventListener("click", runFullAnalysis);
@@ -1570,69 +1591,73 @@
     return cat || "General";
   }
 
-  function renderOptimizerSuggestions() {
-    const listEl = $("optimizer-suggestions-list");
-    const summaryEl = $("optimizer-suggestions-summary");
-    const btnAll = $("btn-optimize-all");
-    const allSugs = state.suggestions || [];
-    const filtered = allSugs.filter((s) =>
-      state.sugFilter === "todas" ? true : s.category === state.sugFilter
-    );
+  function _buildSuggestionCard(s, { isRamSection = false } = {}) {
+    const card = document.createElement("article");
+    card.className = "rounded-md bg-light-surface-container-low/70 p-gutter-md border border-light-outline-variant/40 flex flex-col justify-between gap-gutter-sm";
 
-    btnAll.disabled = allSugs.length === 0;
-    if (allSugs.length === 0) {
-      summaryEl.textContent = "Sin recomendaciones pendientes para el dispositivo actual.";
+    const head = document.createElement("div");
+    head.className = "flex items-start justify-between gap-gutter-sm";
+    const left = document.createElement("div");
+    const title = document.createElement("p");
+    title.className = "font-title text-title-md text-light-on-surface";
+    title.textContent = s.app_name || s.package;
+    const pkg = document.createElement("code");
+    pkg.className = "font-mono text-mono-sm text-light-on-surface-variant";
+    pkg.textContent = s.package;
+    left.append(title, pkg);
+
+    const badges = document.createElement("div");
+    badges.className = "flex flex-wrap items-center gap-1 shrink-0";
+    if (isRamSection && Number(s.ram_mb || 0) > 0) {
+      const ramBadge = document.createElement("span");
+      ramBadge.className = "px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm tabular-nums";
+      ramBadge.textContent = `${s.ram_mb} MB RAM`;
+      badges.appendChild(ramBadge);
     } else {
-      const defCount = allSugs.filter((s) => s.selected_by_default).length;
-      summaryEl.textContent = `${allSugs.length} apps recomendadas (${defCount} marcadas por defecto para optimizar)`;
-    }
-
-    if (filtered.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "col-span-1 sm:col-span-2 rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant";
-      empty.textContent = allSugs.length === 0
-        ? "No se detectaron paquetes recomendados para deshabilitar o desinstalar."
-        : "No hay sugerencias en esta categoría.";
-      listEl.replaceChildren(empty);
-      return;
-    }
-
-    const cards = filtered.map((s) => {
-      const card = document.createElement("article");
-      card.className = "rounded-md bg-light-surface-container-low/70 p-gutter-md border border-light-outline-variant/40 flex flex-col justify-between gap-gutter-sm";
-
-      const head = document.createElement("div");
-      head.className = "flex items-start justify-between gap-gutter-sm";
-      const left = document.createElement("div");
-      const title = document.createElement("p");
-      title.className = "font-title text-title-md text-light-on-surface";
-      title.textContent = s.app_name || s.package;
-      const pkg = document.createElement("code");
-      pkg.className = "font-mono text-mono-sm text-light-on-surface-variant";
-      pkg.textContent = s.package;
-      left.append(title, pkg);
-
-      const badges = document.createElement("div");
-      badges.className = "flex flex-wrap items-center gap-1 shrink-0";
       const catBadge = document.createElement("span");
       catBadge.className = "px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm";
       catBadge.textContent = _categoryLabel(s.category);
-      const confBadge = document.createElement("span");
-      confBadge.className = s.confidence === "Alta"
-        ? "px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm"
-        : s.confidence === "Media"
-        ? "px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm"
-        : "px-2 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm";
-      confBadge.textContent = `Confianza: ${s.confidence}`;
-      badges.append(catBadge, confBadge);
-      head.append(left, badges);
+      badges.appendChild(catBadge);
+    }
+    const confBadge = document.createElement("span");
+    confBadge.className = s.confidence === "Alta"
+      ? "px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm"
+      : s.confidence === "Media"
+      ? "px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm"
+      : "px-2 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm";
+    confBadge.textContent = `Confianza: ${s.confidence}`;
+    badges.appendChild(confBadge);
+    head.append(left, badges);
 
-      const reason = document.createElement("p");
-      reason.className = "font-body text-body-sm text-light-on-surface";
-      reason.textContent = s.reason;
+    const reason = document.createElement("p");
+    reason.className = "font-body text-body-sm text-light-on-surface";
+    reason.textContent = s.reason;
 
-      const footer = document.createElement("div");
-      footer.className = "flex flex-wrap items-center justify-between gap-gutter-sm pt-1";
+    const footer = document.createElement("div");
+    footer.className = "flex flex-wrap items-center justify-between gap-gutter-sm pt-1";
+
+    if (isRamSection) {
+      const note = document.createElement("span");
+      note.className = "font-body text-body-sm text-light-on-surface-variant";
+      note.textContent = "Sin borrar datos ni deshabilitar";
+
+      const btns = document.createElement("div");
+      btns.className = "flex flex-wrap items-center gap-1.5";
+      const stopBtn = document.createElement("button");
+      stopBtn.type = "button";
+      stopBtn.className = "px-3 py-1.5 rounded-md bg-accent-emerald text-on-accent-emerald hover:opacity-90 font-label text-label-sm font-medium transition-opacity duration-state-change";
+      stopBtn.textContent = "Cerrar ahora";
+      stopBtn.addEventListener("click", () => previewAndRunAction("force_stop", s.package));
+
+      const bgBtn = document.createElement("button");
+      bgBtn.type = "button";
+      bgBtn.className = "px-3 py-1.5 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change";
+      bgBtn.textContent = "Restringir 2º plano";
+      bgBtn.addEventListener("click", () => previewAndRunAction(s.secondary_action || "restrict_background", s.package));
+
+      btns.append(stopBtn, bgBtn);
+      footer.append(note, btns);
+    } else {
       const rb = document.createElement("code");
       rb.className = "font-mono text-mono-sm text-light-on-surface-variant truncate max-w-[240px]";
       rb.title = s.rollback_command || "";
@@ -1645,20 +1670,70 @@
         : "px-3 py-1.5 rounded-md bg-light-error-container text-light-on-error-container hover:opacity-90 font-label text-label-sm transition-opacity duration-state-change";
       actBtn.textContent = s.action_label || s.action;
       actBtn.addEventListener("click", () => previewAndRunAction(s.action, s.package));
-
       footer.append(rb, actBtn);
-      card.append(head, reason, footer);
-      return card;
-    });
-    listEl.replaceChildren(...cards);
+    }
+
+    card.append(head, reason, footer);
+    return card;
   }
 
-  async function openBatchOptimizeModal() {
-    const suggestions = state.suggestions || [];
+  function renderOptimizerSuggestions() {
+    const ramListEl = $("optimizer-ram-suggestions-list");
+    const ramSummaryEl = $("optimizer-ram-suggestions-summary");
+    const adsListEl = $("optimizer-ads-suggestions-list");
+    const adsSummaryEl = $("optimizer-suggestions-summary");
+    const btnFreeRam = $("btn-free-ram-now");
+    const btnAll = $("btn-optimize-all");
+
+    const allSugs = state.suggestions || [];
+    const ramSugs = allSugs.filter((s) => s.section === "ram" || s.category === "heavy_ram");
+    const adsSugs = allSugs.filter((s) => s.section !== "ram" && s.category !== "heavy_ram");
+
+    btnFreeRam.disabled = ramSugs.length === 0;
+    btnAll.disabled = adsSugs.length === 0;
+
+    if (ramSugs.length === 0) {
+      ramSummaryEl.textContent = "Sin apps pesadas no esenciales en segundo plano en este momento.";
+      const emptyRam = document.createElement("div");
+      emptyRam.className = "col-span-1 sm:col-span-2 rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant";
+      emptyRam.textContent = "Tus apps pesadas activas son esenciales o están dentro de límites normales.";
+      ramListEl.replaceChildren(emptyRam);
+    } else {
+      const totalRam = ramSugs.reduce((acc, s) => acc + Number(s.ram_mb || 0), 0).toFixed(0);
+      ramSummaryEl.textContent = `${ramSugs.length} apps no esenciales consumiendo ~${totalRam} MB (se excluyen WhatsApp, Gmail, Chrome y mensajería).`;
+      ramListEl.replaceChildren(...ramSugs.map((s) => _buildSuggestionCard(s, { isRamSection: true })));
+    }
+
+    const filteredAds = adsSugs.filter((s) =>
+      state.sugFilter === "todas" ? true : s.category === state.sugFilter
+    );
+    if (adsSugs.length === 0) {
+      adsSummaryEl.textContent = "Sin paquetes confirmados de publicidad o bloatware pendientes.";
+    } else {
+      const defCount = adsSugs.filter((s) => s.selected_by_default).length;
+      adsSummaryEl.textContent = `${adsSugs.length} paquetes detectados (${defCount} marcados por defecto para optimizar)`;
+    }
+
+    if (filteredAds.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "col-span-1 sm:col-span-2 rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant";
+      empty.textContent = adsSugs.length === 0
+        ? "No se detectaron paquetes de publicidad o bloatware activos."
+        : "No hay sugerencias en esta categoría.";
+      adsListEl.replaceChildren(empty);
+    } else {
+      adsListEl.replaceChildren(...filteredAds.map((s) => _buildSuggestionCard(s, { isRamSection: false })));
+    }
+  }
+
+  async function openBatchOptimizeModal(subset = null, modalTitle = "Confirmar Optimización en Lote") {
+    const suggestions = Array.isArray(subset) ? subset : (state.suggestions || []);
     if (suggestions.length === 0) return;
 
     const dialog = $("batch-confirm-dialog");
     dialog.returnValue = "";
+    const titleEl = $("batch-modal-title");
+    if (titleEl) titleEl.textContent = modalTitle;
     const checklist = $("batch-checklist");
     const countBadge = $("batch-selected-count");
     const warnBox = $("batch-warning");
@@ -1689,10 +1764,11 @@
       badgesWrap.className = "flex items-center gap-1.5";
       const revBadge = document.createElement("span");
       const isIrrev = Boolean(s.irreversible || s.action === "uninstall_user");
+      const isNoRollbackSafe = s.action === "force_stop" || s.action === "trim_caches";
       revBadge.className = isIrrev
         ? "px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm"
         : "px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm";
-      revBadge.textContent = isIrrev ? "Irreversible" : "Reversible";
+      revBadge.textContent = isIrrev ? "Irreversible" : isNoRollbackSafe ? "Sin pérdida de datos" : "Reversible";
       const conf = document.createElement("span");
       conf.className = "font-label text-label-sm text-light-on-surface-variant";
       conf.textContent = `${_categoryLabel(s.category)} • ${s.confidence}`;
@@ -1721,6 +1797,8 @@
         : "font-mono text-mono-sm text-light-primary break-all";
       rb.textContent = s.rollback_command
         ? `Rollback: ${s.rollback_command}`
+        : isNoRollbackSafe
+        ? "No requiere reversión (no deshabilita ni borra datos)"
         : "⚠️ Irreversible desde Historial (requiere reinstalar APK)";
 
       if (warnBanner) {
@@ -1807,8 +1885,12 @@
       });
       const sm = res.summary || {};
       renderBatchResults(res);
+      const freedText =
+        typeof res.ram_freed_mb === "number"
+          ? ` • +${res.ram_freed_mb} MB RAM liberados`
+          : "";
       showToast(
-        `Lote completado: ${sm.executed ?? 0} aplicadas, ${sm.skipped ?? 0} omitidas, ${sm.blocked ?? 0} bloqueadas, ${sm.failed ?? 0} con error.`
+        `Lote completado: ${sm.executed ?? 0} aplicadas, ${sm.skipped ?? 0} omitidas, ${sm.blocked ?? 0} bloqueadas, ${sm.failed ?? 0} con error${freedText}.`
       );
       await runInspect();
       await loadHistory();
@@ -1822,9 +1904,18 @@
     if (!box) return;
     const sm = res.summary || {};
     const items = Array.isArray(res.results) ? res.results : [];
+    const pill = $("opt-ram-freed-pill");
+    let ramDeltaStr = "";
+    if (typeof res.ram_freed_mb === "number") {
+      ramDeltaStr = ` • RAM libre: ${res.ram_before_free_mb ?? "?"} → ${res.ram_after_free_mb ?? "?"} MB (+${res.ram_freed_mb} MB liberados)`;
+      if (pill) {
+        pill.textContent = `+${res.ram_freed_mb} MB liberados`;
+        pill.hidden = false;
+      }
+    }
     const header = document.createElement("p");
     header.className = "font-label text-label-sm text-light-on-surface";
-    header.textContent = `Resultado del lote: ${sm.executed ?? 0} aplicadas • ${sm.skipped ?? 0} omitidas • ${sm.blocked ?? 0} bloqueadas • ${sm.failed ?? 0} con error`;
+    header.textContent = `Resultado del lote: ${sm.executed ?? 0} aplicadas • ${sm.skipped ?? 0} omitidas • ${sm.blocked ?? 0} bloqueadas • ${sm.failed ?? 0} con error${ramDeltaStr}`;
 
     const list = document.createElement("div");
     list.className = "flex flex-col gap-1 max-h-[180px] overflow-y-auto";

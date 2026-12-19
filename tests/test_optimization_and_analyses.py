@@ -107,7 +107,7 @@ class _MockAdbRunner(AdbRunner):
 
 
 class TestOptimizationAndAnalyses(unittest.TestCase):
-    def test_build_optimization_suggestions_excludes_protected_and_disabled(self) -> None:
+    def test_build_optimization_suggestions_excludes_protected_disabled_and_essential(self) -> None:
         inspection = {
             "apps": {
                 "packages": [
@@ -116,14 +116,24 @@ class TestOptimizationAndAnalyses(unittest.TestCase):
                     {"name": "com.miui.videoplayer", "is_system": True, "is_enabled": True, "known_ad_related": False},
                     {"name": "com.facebook.appmanager", "is_system": True, "is_enabled": False, "known_ad_related": False},
                     {"name": "com.example.heavy", "is_system": False, "is_enabled": True, "known_ad_related": False},
+                    {"name": "com.lemon.lvoverseas", "is_system": False, "is_enabled": True, "known_ad_related": False},
+                    {"name": "com.whatsapp", "is_system": False, "is_enabled": True, "known_ad_related": False},
+                    {"name": "com.google.android.gm", "is_system": False, "is_enabled": True, "known_ad_related": False},
+                    {"name": "com.android.chrome", "is_system": False, "is_enabled": True, "known_ad_related": False},
+                    {"name": "com.openai.chatgpt", "is_system": False, "is_enabled": True, "known_ad_related": False},
                     {"name": "com.miui.calculator", "is_system": True, "is_enabled": True, "known_ad_related": False},
-                    {"name": "com.google.android.googlequicksearchbox", "is_system": True, "is_enabled": True, "known_ad_related": False},
+                    {"name": "com.example.overlayapp", "is_system": False, "is_enabled": True, "known_ad_related": False},
                 ]
             },
             "processes": {
                 "top_memory": [
                     {"process": "com.miui.videoplayer", "pss_mb": 210.0},
                     {"process": "com.example.heavy", "pss_mb": 240.0},
+                    {"process": "com.lemon.lvoverseas", "pss_mb": 310.0},
+                    {"process": "com.whatsapp", "pss_mb": 380.0},
+                    {"process": "com.google.android.gm", "pss_mb": 210.0},
+                    {"process": "com.android.chrome", "pss_mb": 420.0},
+                    {"process": "com.openai.chatgpt", "pss_mb": 190.0},
                 ],
                 "top_cpu": [{"process": "com.miui.msa.global", "cpu_percent": 9.0}],
             },
@@ -132,13 +142,12 @@ class TestOptimizationAndAnalyses(unittest.TestCase):
                     "com.android.systemui",
                     "com.miui.msa.global",
                     "com.miui.calculator",
-                    "com.google.android.googlequicksearchbox",
+                    "com.example.overlayapp",
                 ]
             },
             "ads": {
                 "findings": [
                     {"package": "com.miui.msa.global", "confidence": "Alta", "evidence": ["Superposición activa"]},
-                    {"package": "com.google.android.googlequicksearchbox", "confidence": "Alta", "evidence": ["2 notificaciones"]},
                 ]
             },
         }
@@ -147,32 +156,47 @@ class TestOptimizationAndAnalyses(unittest.TestCase):
         pkgs = [s["package"] for s in sugs]
         self.assertNotIn("com.android.systemui", pkgs)
         self.assertNotIn("com.facebook.appmanager", pkgs)
+        # Essential daily/communication apps must NEVER be suggested
+        for essential in (
+            "com.whatsapp",
+            "com.google.android.gm",
+            "com.android.chrome",
+            "com.openai.chatgpt",
+            "com.miui.calculator",
+        ):
+            self.assertNotIn(essential, pkgs)
+
         self.assertIn("com.miui.msa.global", pkgs)
         self.assertIn("com.miui.videoplayer", pkgs)
         self.assertIn("com.example.heavy", pkgs)
+        self.assertIn("com.lemon.lvoverseas", pkgs)
 
         msa = next(s for s in sugs if s["package"] == "com.miui.msa.global")
         self.assertEqual(msa["category"], "ads")
+        self.assertEqual(msa["section"], "ads_bloat")
         self.assertEqual(msa["action"], "uninstall_system_user0")
         self.assertEqual(msa["confidence"], "Alta")
         self.assertTrue(msa["selected_by_default"])
         self.assertEqual(msa["rollback_command"], "cmd package install-existing com.miui.msa.global")
         self.assertNotIn("['", msa["reason"])
 
-        calc = next(s for s in sugs if s["package"] == "com.miui.calculator")
-        self.assertEqual(calc["action"], "revoke_overlay")
-        self.assertFalse(calc["selected_by_default"])
-
-        google_app = next(s for s in sugs if s["package"] == "com.google.android.googlequicksearchbox")
-        self.assertEqual(google_app["action"], "revoke_overlay")
-        self.assertFalse(google_app["selected_by_default"])
+        ov_app = next(s for s in sugs if s["package"] == "com.example.overlayapp")
+        self.assertEqual(ov_app["action"], "revoke_overlay")
+        self.assertEqual(ov_app["section"], "ads_bloat")
+        self.assertFalse(ov_app["selected_by_default"])
 
         heavy = next(s for s in sugs if s["package"] == "com.example.heavy")
         self.assertEqual(heavy["category"], "heavy_ram")
-        self.assertEqual(heavy["action"], "disable")
-        self.assertFalse(heavy["selected_by_default"])
-        self.assertTrue(heavy["reversible"])
+        self.assertEqual(heavy["section"], "ram")
+        self.assertEqual(heavy["action"], "force_stop")
+        self.assertEqual(heavy["secondary_action"], "restrict_background")
+        self.assertTrue(heavy["selected_by_default"])
         self.assertFalse(heavy["irreversible"])
+
+        capcut = next(s for s in sugs if s["package"] == "com.lemon.lvoverseas")
+        self.assertEqual(capcut["action"], "force_stop")
+        self.assertEqual(capcut["app_name"], "CapCut")
+        self.assertNotIn(capcut["action"], {"disable", "uninstall_user"})
 
     def test_hyperos_uninstall_verification_with_installed_false_and_warnings(self) -> None:
         from redmi_ai.commands.extras import execute_confirmed_web_action, preview_web_action
@@ -282,6 +306,40 @@ class TestOptimizationAndAnalyses(unittest.TestCase):
             glgm_entry = json.loads(log_lines[1])
             self.assertEqual(glgm_entry["status"], "failed")
             self.assertIn("SecurityException", glgm_entry["previous_state"]["error"])
+
+    def test_batch_force_stop_measures_ram_freed_mb(self) -> None:
+        class _RamMeasuringRunner(_MockAdbRunner):
+            def __init__(self) -> None:
+                super().__init__()
+                self.mem_avail_kb = 3200000
+
+            def shell(self, command: str, serial: str | None = None, timeout: float = 15.0) -> AdbResult:
+                if command == "cat /proc/meminfo":
+                    return AdbResult(
+                        0,
+                        f"MemTotal:        8000000 kB\nMemAvailable:    {self.mem_avail_kb} kB\n",
+                        "",
+                    )
+                if command.startswith("am force-stop "):
+                    self.mem_avail_kb += 350 * 1024
+                    return AdbResult(0, "", "")
+                return super().shell(command, serial=serial, timeout=timeout)
+
+        runner = _RamMeasuringRunner()
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = AuditLogger(Path(tmp))
+            res = execute_batch_web_actions(
+                runner,
+                "ABC12345XYZ",
+                [{"action": "force_stop", "package": "com.lemon.lvoverseas"}],
+                confirmed=True,
+                audit=audit,
+            )
+            self.assertEqual(res["status"], "completed")
+            self.assertEqual(res["summary"]["executed"], 1)
+            self.assertEqual(res["ram_before_free_mb"], 3125)
+            self.assertEqual(res["ram_after_free_mb"], 3475)
+            self.assertEqual(res["ram_freed_mb"], 350)
 
     def test_analyses_persistence_sanitization_and_crud(self) -> None:
         runner = _MockAdbRunner()

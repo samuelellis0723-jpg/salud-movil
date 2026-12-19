@@ -313,6 +313,102 @@ class TestExtrasApkWifiScrcpyOptimizer(unittest.TestCase):
         self.assertIn("revoke_overlay", items["com.example.heavy"]["allowed_actions"])
         self.assertGreater(items["com.example.heavy"]["score"], 0)
 
+    def test_ram_actions_policies_audit_and_rollback(self) -> None:
+        class _RamActionsRunner(AdbRunner):
+            def __init__(self) -> None:
+                self.bg_mode = "allow"
+                self.scales = {
+                    "window_animation_scale": "1.0",
+                    "transition_animation_scale": "1.0",
+                    "animator_duration_scale": "1.0",
+                }
+                self.commands: list[str] = []
+
+            def run(self, args: list[str], timeout: float = 15.0) -> AdbResult:
+                return AdbResult(0, "", "")
+
+            def list_devices(self) -> list[AdbDevice]:
+                return [AdbDevice("ABC12345", "device", "Redmi 13C")]
+
+            def resolve_serial(self, requested: str | None = None) -> str:
+                return "ABC12345"
+
+            def shell(self, command: str, serial: str | None = None, timeout: float = 15.0) -> AdbResult:
+                self.commands.append(command)
+                if command == "appops get com.lemon.lvoverseas RUN_ANY_IN_BACKGROUND":
+                    return AdbResult(0, f"RUN_ANY_IN_BACKGROUND: {self.bg_mode}\n", "")
+                if command == "appops set com.lemon.lvoverseas RUN_ANY_IN_BACKGROUND ignore":
+                    self.bg_mode = "ignore"
+                    return AdbResult(0, "", "")
+                if command == "appops set com.lemon.lvoverseas RUN_ANY_IN_BACKGROUND allow":
+                    self.bg_mode = "allow"
+                    return AdbResult(0, "", "")
+                if command.startswith("settings get global "):
+                    key = command.split()[-1]
+                    return AdbResult(0, f"{self.scales.get(key, '1.0')}\n", "")
+                if command.startswith("settings put global "):
+                    parts = command.split()
+                    self.scales[parts[3]] = parts[4]
+                    return AdbResult(0, "", "")
+                return AdbResult(0, "", "")
+
+        runner = _RamActionsRunner()
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = AuditLogger(Path(tmp))
+
+            # Protected packages blocked for force_stop and restrict_background
+            for act in ("force_stop", "restrict_background"):
+                blocked = execute_confirmed_web_action(
+                    runner, "ABC12345", act, "com.android.systemui", confirmed=True, audit=audit
+                )
+                self.assertEqual(blocked["status"], "blocked_by_policy")
+
+            # force_stop succeeds and logs to operations.jsonl
+            fs = execute_confirmed_web_action(
+                runner, "ABC12345", "force_stop", "com.lemon.lvoverseas", confirmed=True, audit=audit
+            )
+            self.assertEqual(fs["status"], "executed")
+            self.assertIn("am force-stop com.lemon.lvoverseas", runner.commands)
+
+            # restrict_background + rollback
+            rb_res = execute_confirmed_web_action(
+                runner, "ABC12345", "restrict_background", "com.lemon.lvoverseas", confirmed=True, audit=audit
+            )
+            self.assertEqual(rb_res["status"], "executed")
+            self.assertTrue(rb_res["verified"])
+            self.assertEqual(
+                parse_rollback_command(rb_res["rollback_command"]),
+                ("allow_background", "com.lemon.lvoverseas", None),
+            )
+            undone = execute_rollback(
+                runner, "ABC12345", rb_res["rollback_command"], confirmed=True, audit=audit
+            )
+            self.assertEqual(undone["status"], "executed")
+            self.assertEqual(runner.bg_mode, "allow")
+
+            # trim_caches
+            tc = execute_confirmed_web_action(
+                runner, "ABC12345", "trim_caches", "", confirmed=True, audit=audit
+            )
+            self.assertEqual(tc["status"], "executed")
+            self.assertIn("pm trim-caches 1000M", runner.commands)
+
+            # animation_scale + rollback
+            anim = execute_confirmed_web_action(
+                runner, "ABC12345", "animation_scale", "system", confirmed=True, audit=audit
+            )
+            self.assertEqual(anim["status"], "executed")
+            self.assertTrue(anim["verified"])
+            self.assertEqual(
+                parse_rollback_command(anim["rollback_command"]),
+                ("animation_scale_reset", "system", None),
+            )
+            anim_undo = execute_rollback(
+                runner, "ABC12345", anim["rollback_command"], confirmed=True, audit=audit
+            )
+            self.assertEqual(anim_undo["status"], "executed")
+            self.assertEqual(runner.scales["window_animation_scale"], "1.0")
+
 
 if __name__ == "__main__":
     unittest.main()

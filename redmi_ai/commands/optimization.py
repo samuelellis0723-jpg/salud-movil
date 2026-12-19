@@ -6,8 +6,10 @@ from typing import Any
 
 from redmi_ai.android.adb import AdbRunner
 from redmi_ai.android.packages import KNOWN_AD_PACKAGES
+from redmi_ai.android.telemetry import collect_live_telemetry
 from redmi_ai.commands.applications import _capture_app_state
 from redmi_ai.commands.extras import (
+    _capture_background_state,
     _capture_overlay_state,
     _probe_user0_installed,
     build_optimizer_snapshot,
@@ -39,11 +41,48 @@ KNOWN_BLOATWARE_PACKAGES: dict[str, str] = {
     "com.amazon.appmanager": "Gestor preinstalado de aplicaciones de Amazon.",
 }
 
+ESSENTIAL_USER_APPS: frozenset[str] = frozenset(
+    {
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "com.google.android.gm",
+        "com.google.android.apps.messaging",
+        "org.telegram.messenger",
+        "org.telegram.messenger.web",
+        "com.life360.android.safetymapd",
+        "com.microsoft.teams",
+        "com.android.chrome",
+        "com.google.android.youtube",
+        "com.openai.chatgpt",
+        "com.google.android.apps.maps",
+        "com.google.android.calendar",
+        "com.google.android.contacts",
+        "com.google.android.dialer",
+        "com.google.android.apps.photos",
+        "com.google.android.apps.docs",
+        "com.google.android.keep",
+        "com.discord",
+        "com.slack",
+        "us.zoom.videomeetings",
+        "com.spotify.music",
+        "com.miui.calculator",
+        "com.miui.notes",
+        "com.miui.gallery",
+        "com.android.camera",
+        "com.google.android.googlequicksearchbox",
+    }
+)
+
 _ACTION_LABELS: dict[str, str] = {
     "disable": "Deshabilitar",
     "uninstall_user": "Desinstalar",
     "uninstall_system_user0": "Desinstalar (usuario 0)",
     "revoke_overlay": "Revocar superposición",
+    "force_stop": "Liberar RAM",
+    "restrict_background": "Restringir 2º plano",
+    "allow_background": "Permitir 2º plano",
+    "trim_caches": "Limpiar caché",
+    "animation_scale": "Animaciones 0.5x",
 }
 _CONF_RANK: dict[str, int] = {"Alta": 0, "Media": 1, "Baja": 2}
 
@@ -142,11 +181,13 @@ def _make_suggestion_record(
     is_system: bool,
     action: str,
     category: str,
+    section: str,
     reason: str,
     confidence: str,
     ram_mb: float,
     cpu_percent: float,
     selected_by_default: bool,
+    secondary_action: str | None = None,
 ) -> dict[str, Any] | None:
     spec = preview_web_action(action, package, reason=reason, is_system=is_system)
     if not spec.get("allowed"):
@@ -159,7 +200,12 @@ def _make_suggestion_record(
         "is_system": is_system,
         "action": action,
         "action_label": _ACTION_LABELS.get(action, action),
+        "secondary_action": secondary_action,
+        "secondary_action_label": _ACTION_LABELS.get(secondary_action, secondary_action)
+        if secondary_action
+        else None,
         "category": category,
+        "section": section,
         "reason": reason,
         "confidence": confidence,
         "ram_mb": ram_mb,
@@ -231,15 +277,43 @@ def build_optimization_suggestions(
                 is_system=is_system,
                 action=action,
                 category=category,
+                section="ads_bloat",
                 reason=reason,
                 confidence=conf,
                 ram_mb=ram_mb,
                 cpu_percent=cpu_pct,
                 selected_by_default=conf in {"Alta", "Media"},
             )
+        elif package in ESSENTIAL_USER_APPS:
+            # Essential communication/daily apps must never be disabled, uninstalled,
+            # force-stopped, or background-restricted by default.
+            continue
+        elif (not is_system and (ram_mb >= 60.0 or cpu_pct >= 8.0)) or (
+            is_system and (ram_mb >= 180.0 or cpu_pct >= 15.0)
+        ):
+            # Heavy non-essential apps: offer safe RAM release (force-stop) + optional
+            # reversible background restriction — NEVER disable or uninstall_user.
+            reason = (
+                f"Consume {ram_mb} MB de RAM y {cpu_pct}% de CPU en segundo plano. "
+                "Puedes cerrarla para liberar RAM sin borrar datos ni deshabilitarla."
+            )
+            conf = "Media" if ram_mb >= 120.0 else "Baja"
+            candidate = _make_suggestion_record(
+                package=package,
+                is_system=is_system,
+                action="force_stop",
+                secondary_action="restrict_background",
+                category="heavy_ram",
+                section="ram",
+                reason=reason,
+                confidence=conf,
+                ram_mb=ram_mb,
+                cpu_percent=cpu_pct,
+                selected_by_default=(not is_system and ram_mb >= 80.0),
+            )
         elif has_overlay:
-            # Non-catalog apps (Calculator, Notes, DiDi, Google, etc.) with overlay/notifications
-            # must never be auto-disabled as false positives: offer revoking overlay unchecked.
+            # Non-catalog apps with overlay must never be auto-disabled as false positives:
+            # offer revoking overlay unchecked.
             conf = "Media" if not is_system else "Baja"
             reason = (
                 f"Tiene permiso de superposición sobre otras apps (SYSTEM_ALERT_WINDOW)"
@@ -250,26 +324,9 @@ def build_optimization_suggestions(
                 is_system=is_system,
                 action="revoke_overlay",
                 category="overlay",
+                section="ads_bloat",
                 reason=reason,
                 confidence=conf,
-                ram_mb=ram_mb,
-                cpu_percent=cpu_pct,
-                selected_by_default=False,
-            )
-        elif ram_mb >= 180.0 or cpu_pct >= 15.0:
-            # Never suggest permanent uninstall_user for personal heavy_ram apps (e.g. Instagram);
-            # suggest reversible `disable` unchecked by default.
-            reason = (
-                f"Alto consumo detectado en segundo plano: {ram_mb} MB de RAM y {cpu_pct}% de CPU. "
-                "Sugerencia reversible (no borra tus datos)."
-            )
-            candidate = _make_suggestion_record(
-                package=package,
-                is_system=is_system,
-                action="disable",
-                category="heavy_ram",
-                reason=reason,
-                confidence="Baja",
                 ram_mb=ram_mb,
                 cpu_percent=cpu_pct,
                 selected_by_default=False,
@@ -332,6 +389,16 @@ def _check_already_applied(
         if ov.get("allowed") is False:
             return "La superposición (SYSTEM_ALERT_WINDOW) ya estaba revocada."
         return None
+    if norm == "restrict_background":
+        bg = _capture_background_state(runner, serial, package, include_sensitive=include_sensitive)
+        if bg.get("allowed") is False:
+            return "La ejecución en segundo plano ya estaba restringida."
+        return None
+    if norm == "allow_background":
+        bg = _capture_background_state(runner, serial, package, include_sensitive=include_sensitive)
+        if bg.get("allowed") is True:
+            return "La ejecución en segundo plano ya estaba permitida."
+        return None
     if norm not in {"disable", "enable", "uninstall_user", "uninstall_system_user0"}:
         return None
 
@@ -384,6 +451,13 @@ def execute_batch_web_actions(
     if not isinstance(actions, list) or not (1 <= len(actions) <= 50):
         raise ValueError("El lote debe incluir entre 1 y 50 acciones válidas.")
 
+    def _safe_free_ram() -> int | None:
+        try:
+            return collect_live_telemetry(runner, serial).ram_available_mb
+        except Exception:
+            return None
+
+    ram_before_free_mb = _safe_free_ram()
     results: list[dict[str, Any]] = []
     executed_count = 0
     skipped_count = 0
@@ -459,9 +533,19 @@ def execute_batch_web_actions(
             }
         )
 
+    ram_after_free_mb = _safe_free_ram()
+    ram_freed_mb = (
+        max(0, ram_after_free_mb - ram_before_free_mb)
+        if ram_before_free_mb is not None and ram_after_free_mb is not None
+        else None
+    )
+
     return {
         "status": "completed",
         "serial": display_serial,
+        "ram_before_free_mb": ram_before_free_mb,
+        "ram_after_free_mb": ram_after_free_mb,
+        "ram_freed_mb": ram_freed_mb,
         "summary": {
             "total": len(actions),
             "executed": executed_count,

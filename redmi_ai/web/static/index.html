@@ -581,40 +581,97 @@
           </div>
         </section>
 
-        <!-- Tarjeta Superior de Sugerencias + Optimizar todo -->
+        <!-- Panel Superior: Optimizar RAM ahora -->
         <section class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
-          <header class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md">
             <div class="flex items-start gap-gutter-sm">
               <div class="w-10 h-10 rounded-md bg-success-container text-success flex items-center justify-center shrink-0">
-                <span class="material-symbols-outlined text-[22px]" aria-hidden="true">bolt</span>
+                <span class="material-symbols-outlined text-[22px]" aria-hidden="true">memory</span>
               </div>
               <div>
-                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Sugerencias de Optimización</h3>
-                <p id="optimizer-suggestions-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
-                  Analizando recomendaciones seguras basadas en paquetes, RAM/CPU y anuncios…
+                <div class="flex flex-wrap items-center gap-gutter-sm">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Optimizar RAM ahora</h3>
+                  <span id="opt-ram-freed-pill" hidden class="px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm tabular-nums"></span>
+                </div>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+                  RAM libre actual: <strong id="opt-free-ram-now" class="text-light-on-surface tabular-nums">-- MB</strong> • Cierra apps pesadas o limpia caché sin borrar datos ni deshabilitar tus apps.
                 </p>
               </div>
             </div>
 
-            <button id="btn-optimize-all" type="button" disabled class="inline-flex items-center gap-gutter-sm px-gutter-lg py-2.5 rounded-md bg-accent-emerald text-on-accent-emerald shadow-sm hover:opacity-90 font-label text-label-lg font-semibold transition-opacity duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <button id="btn-free-ram-now" type="button" disabled class="inline-flex items-center gap-1.5 px-gutter-md py-2 rounded-md bg-accent-emerald text-on-accent-emerald shadow-sm hover:opacity-90 font-label text-label-sm font-semibold transition-opacity duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">bolt</span>
+                <span>Liberar RAM</span>
+              </button>
+              <button id="btn-trim-caches" type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-2 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-sm transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">memory</span>
+                <span>Limpiar caché</span>
+              </button>
+              <button id="btn-anim-scale" type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/60 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">rocket_launch</span>
+                <span>Fluidez (animaciones 0.5x)</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="optimizer-batch-results" hidden class="rounded-md bg-light-surface-container-low p-gutter-md border border-light-outline-variant/40 flex flex-col gap-gutter-xs"></div>
+        </section>
+
+        <!-- Sección 1: RAM y Segundo Plano -->
+        <section class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+          <header class="flex flex-wrap items-center justify-between gap-gutter-md">
+            <div class="flex items-start gap-gutter-sm">
+              <div class="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[22px]" aria-hidden="true">bolt</span>
+              </div>
+              <div>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">1. RAM y Segundo Plano</h3>
+                <p id="optimizer-ram-suggestions-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+                  Apps pesadas no esenciales (se excluyen WhatsApp, Gmail, Chrome y mensajería).
+                </p>
+              </div>
+            </div>
+          </header>
+
+          <div id="optimizer-ram-suggestions-list" class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+            <div class="col-span-1 sm:col-span-2 rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant">
+              Ejecuta un escaneo para detectar apps pesadas que puedas cerrar para liberar RAM.
+            </div>
+          </div>
+        </section>
+
+        <!-- Sección 2: Publicidad y Bloatware -->
+        <section class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+          <header class="flex flex-wrap items-center justify-between gap-gutter-md">
+            <div class="flex items-start gap-gutter-sm">
+              <div class="w-10 h-10 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[22px]" aria-hidden="true">campaign</span>
+              </div>
+              <div>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">2. Publicidad y Bloatware</h3>
+                <p id="optimizer-suggestions-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+                  Solo paquetes confirmados de anuncios o bloatware del sistema.
+                </p>
+              </div>
+            </div>
+
+            <button id="btn-optimize-all" type="button" disabled class="inline-flex items-center gap-gutter-sm px-gutter-lg py-2.5 rounded-md bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container font-label text-label-lg font-semibold transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
               <span class="material-symbols-outlined text-[20px]" aria-hidden="true">rocket_launch</span>
               <span>Optimizar todo</span>
             </button>
           </header>
 
-          <div id="optimizer-batch-results" hidden class="rounded-md bg-light-surface-container-low p-gutter-md border border-light-outline-variant/40 flex flex-col gap-gutter-xs"></div>
-
-          <div class="flex flex-wrap items-center gap-gutter-sm" role="tablist" aria-label="Filtrar sugerencias">
+          <div class="flex flex-wrap items-center gap-gutter-sm" role="tablist" aria-label="Filtrar sugerencias de publicidad y bloatware">
             <button type="button" role="tab" aria-selected="true" data-sug-filter="todas" class="px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm transition-colors duration-state-change">Todas</button>
             <button type="button" role="tab" aria-selected="false" data-sug-filter="ads" class="px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Publicidad</button>
             <button type="button" role="tab" aria-selected="false" data-sug-filter="bloatware" class="px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Bloatware</button>
-            <button type="button" role="tab" aria-selected="false" data-sug-filter="heavy_ram" class="px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Alto consumo</button>
             <button type="button" role="tab" aria-selected="false" data-sug-filter="overlay" class="px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Superposición</button>
           </div>
 
-          <div id="optimizer-suggestions-list" class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+          <div id="optimizer-ads-suggestions-list" class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
             <div class="col-span-1 sm:col-span-2 rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant">
-              Ejecuta un escaneo para generar recomendaciones de qué programas deshabilitar o desinstalar.
+              Ejecuta un escaneo para detectar paquetes de publicidad y bloatware.
             </div>
           </div>
         </section>

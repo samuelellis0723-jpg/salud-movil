@@ -70,6 +70,11 @@ class TestWebUiAssets(unittest.TestCase):
         self.assertIn('id="lm-interval-select"', html)
         self.assertIn('id="lm-rows"', html)
         self.assertIn('id="btn-optimize-all"', html)
+        self.assertIn('id="btn-free-ram-now"', html)
+        self.assertIn('id="btn-trim-caches"', html)
+        self.assertIn('id="btn-anim-scale"', html)
+        self.assertIn('id="optimizer-ram-suggestions-list"', html)
+        self.assertIn('id="optimizer-ads-suggestions-list"', html)
         self.assertIn('id="btn-run-analysis"', html)
         self.assertIn('<dialog id="batch-confirm-dialog"', html)
         for arc_id in ("gauge-ram-arc", "gauge-cpu-arc"):

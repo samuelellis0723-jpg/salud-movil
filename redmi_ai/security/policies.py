@@ -41,14 +41,32 @@ class PolicyDecision:
 
 def evaluate_package_action(package: str, action: str) -> PolicyDecision:
     """Evaluate whether an action against an Android package is permitted."""
+    normalized_action = action.strip().lower() if isinstance(action, str) else ""
+
+    if normalized_action in {"trim_caches", "animation_scale", "animation_scale_reset"}:
+        if isinstance(package, str) and package in {"", "system"}:
+            descriptions = {
+                "trim_caches": "Limpiar la caché temporal del sistema (pm trim-caches 1000M) es una acción segura sin pérdida de datos.",
+                "animation_scale": "Ajustar las escalas de animación a 0.5x es seguro y reversible a 1.0x.",
+                "animation_scale_reset": "Restaurar las escalas de animación a 1.0x es una acción de recuperación segura.",
+            }
+            return PolicyDecision(
+                allowed=True,
+                risk_level="Bajo",
+                reason=descriptions[normalized_action],
+            )
+        return PolicyDecision(
+            allowed=False,
+            risk_level="Alto",
+            reason=f"La acción global '{normalized_action}' solo acepta el destino 'system'.",
+        )
+
     if not isinstance(package, str) or not _PACKAGE_NAME_RE.fullmatch(package):
         return PolicyDecision(
             allowed=False,
             risk_level="Crítico",
             reason="Nombre de paquete inválido o vacío; se rechazó por seguridad.",
         )
-
-    normalized_action = action.strip().lower() if isinstance(action, str) else ""
 
     if normalized_action == "uninstall":
         return PolicyDecision(
@@ -177,6 +195,50 @@ def evaluate_package_action(package: str, action: str) -> PolicyDecision:
             reason=(
                 f"Revocar permisos de '{package}' es reversible volviendo a otorgarlos."
             ),
+        )
+
+    if normalized_action == "force_stop":
+        if package in PROTECTED_PACKAGES:
+            return PolicyDecision(
+                allowed=False,
+                risk_level="Crítico",
+                reason=(
+                    f"El paquete '{package}' es crítico del sistema Android/HyperOS "
+                    "y no puede cerrarse forzosamente."
+                ),
+            )
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Bajo",
+            reason=(
+                f"Cerrar '{package}' en segundo plano (am force-stop) libera RAM "
+                "sin borrar datos ni deshabilitar la aplicación."
+            ),
+        )
+
+    if normalized_action == "restrict_background":
+        if package in PROTECTED_PACKAGES:
+            return PolicyDecision(
+                allowed=False,
+                risk_level="Crítico",
+                reason=(
+                    f"No se permite restringir el segundo plano del paquete crítico protegido '{package}'."
+                ),
+            )
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Bajo",
+            reason=(
+                f"Restringir la ejecución en segundo plano de '{package}' es reversible "
+                "mediante 'appops set ... RUN_ANY_IN_BACKGROUND allow'."
+            ),
+        )
+
+    if normalized_action == "allow_background":
+        return PolicyDecision(
+            allowed=True,
+            risk_level="Bajo",
+            reason=f"Permitir nuevamente la ejecución en segundo plano de '{package}' es reversible.",
         )
 
     return PolicyDecision(
