@@ -1,520 +1,1215 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="es">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="saludmovil-token" content="__SALUDMOVIL_TOKEN__" />
-    <title>SaludMovil — Android Optimizer Hub</title>
-    <link rel="stylesheet" href="/static/vendor/xterm.css" />
-    <link rel="stylesheet" href="/static/styles.css" />
-  </head>
-  <body>
-    <div class="app-shell">
-      <aside class="sidebar" id="sidebar" aria-label="Navegación principal">
-        <div class="sidebar-brand">
-          <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
-              <path d="M10 18h4"></path>
-              <path d="M9 9.5l2 2 4-4"></path>
-            </svg>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="saludmovil-token" content="__SALUDMOVIL_TOKEN__" />
+  <title>SaludMovil — Android Optimizer Hub</title>
+  <link rel="stylesheet" href="/static/vendor/fonts.css" />
+  <link rel="stylesheet" href="/static/vendor/xterm.css" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <div class="min-h-screen flex bg-light-surface">
+
+    <!-- Sidebar Navegación Fija (Stitch) -->
+    <aside id="sidebar" class="w-[224px] shrink-0 min-h-screen bg-gradient-to-b from-sidebar-top to-sidebar-bottom text-light-on-primary flex flex-col justify-between p-gutter-lg select-none">
+      <div class="flex flex-col gap-gutter-xl">
+        <!-- Brand -->
+        <div class="flex items-center gap-gutter-sm px-1">
+          <div class="w-9 h-9 rounded-md bg-light-on-primary/15 flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[20px] text-light-on-primary" aria-hidden="true">health_and_safety</span>
           </div>
-          <div>
-            <div class="brand-name">SaludMovil</div>
-            <div class="brand-sub">Android Optimizer</div>
-          </div>
-          <button type="button" class="icon-btn sidebar-close-btn" id="btn-sidebar-close" aria-label="Cerrar menú">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
-          </button>
+          <span data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-primary tracking-tight">SaludMovil</span>
         </div>
 
-        <nav class="sidebar-nav">
-          <button type="button" class="nav-item is-active" data-view="dashboard">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
-              <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
-              <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
-              <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
-            </svg>
-            <span>Dashboard</span>
+        <!-- Sesión / Entorno -->
+        <div class="flex flex-col items-center gap-gutter-sm py-gutter-sm border-y border-light-on-primary/15">
+          <div class="relative w-12 h-12 rounded-full bg-light-on-primary/15 border border-light-on-primary/25 flex items-center justify-center">
+            <span class="material-symbols-outlined text-[24px] text-light-on-primary" aria-hidden="true">terminal</span>
+            <span id="sidebar-status-dot" class="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-accent-emerald border-2 border-sidebar-top" aria-hidden="true"></span>
+          </div>
+          <div class="text-center">
+            <p id="sidebar-env-title" data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-primary">redmi-ai</p>
+            <p id="sidebar-env-subtitle" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-primary-container">Linux Mint • Py 3.12</p>
+          </div>
+        </div>
+
+        <!-- Menú Principal -->
+        <nav aria-label="Navegación principal" class="flex flex-col gap-gutter-xs">
+          <button type="button" data-view="dashboard" aria-current="page" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md bg-light-on-primary/20 text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">grid_view</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Dashboard</span>
           </button>
-          <button type="button" class="nav-item" data-view="optimizer">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
-            </svg>
-            <span>Optimizador</span>
+          <button type="button" data-view="analyses" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">query_stats</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Análisis</span>
           </button>
-          <button type="button" class="nav-item" data-view="ads">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-              <path d="M12 8v4"></path>
-              <path d="M12 16h.01"></path>
-            </svg>
-            <span>Anuncios</span>
+          <button type="button" data-view="live-monitor" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">memory</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Consumo en vivo</span>
           </button>
-          <button type="button" class="nav-item" data-view="installer">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>
-            <span>Instalador APK</span>
+          <button type="button" data-view="optimizer" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">rocket_launch</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Optimizador</span>
           </button>
-          <button type="button" class="nav-item" data-view="history">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9"></circle>
-              <polyline points="12 7 12 12 15 14"></polyline>
-            </svg>
-            <span>Historial</span>
+          <button type="button" data-view="ads" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">campaign</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Anuncios</span>
           </button>
-          <button type="button" class="nav-item" data-view="terminal">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="4 17 10 11 4 5"></polyline>
-              <line x1="12" y1="19" x2="20" y2="19"></line>
-            </svg>
-            <span>Terminal IA</span>
+          <button type="button" data-view="installer" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">install_mobile</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Instalador APK</span>
           </button>
-          <button type="button" class="nav-item" data-view="settings">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span>Ajustes</span>
+          <button type="button" data-view="history" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">history</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Historial</span>
+          </button>
+          <button type="button" data-view="terminal" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">terminal</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Terminal IA</span>
           </button>
         </nav>
-
-        <div class="sidebar-footer">
-          <div class="sidebar-device-card">
-            <div class="sidebar-device-header">
-              <span class="status-dot" id="sidebar-status-dot"></span>
-              <span class="sidebar-device-state" id="sidebar-device-state">Sin dispositivo</span>
-            </div>
-            <div class="sidebar-device-model" id="sidebar-device-model">Conecta un Android por USB</div>
-            <div class="sidebar-device-meta" id="sidebar-device-meta">ADB 127.0.0.1</div>
-          </div>
-        </div>
-      </aside>
-
-      <div class="main-column">
-        <header class="topbar">
-          <div class="topbar-left">
-            <button type="button" class="icon-btn mobile-menu-btn" id="btn-sidebar-open" aria-label="Abrir menú">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
-            </button>
-            <div>
-              <h1 class="topbar-title" id="topbar-title">Dashboard</h1>
-              <p class="topbar-subtitle" id="topbar-subtitle">Telemetría en vivo y estado general del dispositivo</p>
-            </div>
-          </div>
-
-          <div class="topbar-actions">
-            <label class="sr-only" for="device-select">Dispositivo activo</label>
-            <select id="device-select" class="device-select" aria-label="Dispositivo activo">
-              <option value="">Buscando dispositivos...</option>
-            </select>
-            <span class="pill-badge" id="ws-status-badge">Conectando…</span>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-rescan">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-              <span>Re-escanear</span>
-            </button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-scrcpy">scrcpy</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-wifi">ADB Wi-Fi</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-drawer">Terminal</button>
-          </div>
-        </header>
-
-        <main class="content-area">
-          <!-- 1. DASHBOARD -->
-          <section class="view-panel is-active" id="view-dashboard" data-view-panel="dashboard">
-            <div class="hero-card">
-              <div class="hero-main">
-                <div class="hero-kicker">DISPOSITIVO CONECTADO</div>
-                <h2 class="hero-title" id="hero-device-name">Esperando dispositivo ADB…</h2>
-                <div class="hero-meta" id="hero-device-meta">Conecta tu teléfono con Depuración USB activada o pulsa Re-escanear.</div>
-              </div>
-              <div class="hero-actions">
-                <div class="hero-stat-pill">
-                  <span class="hero-stat-label">Batería</span>
-                  <strong id="metric-battery">--%</strong>
-                  <small id="metric-battery-sub">-- °C</small>
-                </div>
-                <button type="button" class="btn btn-emerald" id="btn-hyperos-mem">
-                  Extensión de memoria (HyperOS)
-                </button>
-              </div>
-            </div>
-
-            <div class="gauges-grid">
-              <article class="card gauge-card">
-                <div class="gauge-header">
-                  <span class="card-title">Uso de RAM</span>
-                  <span class="badge badge-info" id="gauge-ram-badge">--%</span>
-                </div>
-                <div class="gauge-svg-wrap">
-                  <svg class="gauge-svg" viewBox="0 0 160 96" aria-hidden="true">
-                    <path class="gauge-track" d="M 20 82 A 60 60 0 0 1 140 82"></path>
-                    <path class="gauge-arc gauge-arc-primary" id="gauge-ram-arc" d="M 20 82 A 60 60 0 0 1 140 82" stroke-dasharray="188.5" stroke-dashoffset="188.5"></path>
-                  </svg>
-                  <div class="gauge-center-value" id="gauge-ram-value">--%</div>
-                </div>
-                <div class="gauge-sub" id="gauge-ram-sub">-- MB / -- MB</div>
-              </article>
-
-              <article class="card gauge-card">
-                <div class="gauge-header">
-                  <span class="card-title">ZRAM (Solo lectura)</span>
-                  <span class="badge badge-emerald" id="gauge-zram-badge">--%</span>
-                </div>
-                <div class="gauge-svg-wrap">
-                  <svg class="gauge-svg" viewBox="0 0 160 96" aria-hidden="true">
-                    <path class="gauge-track" d="M 20 82 A 60 60 0 0 1 140 82"></path>
-                    <path class="gauge-arc gauge-arc-emerald" id="gauge-zram-arc" d="M 20 82 A 60 60 0 0 1 140 82" stroke-dasharray="188.5" stroke-dashoffset="188.5"></path>
-                  </svg>
-                  <div class="gauge-center-value" id="gauge-zram-value">--%</div>
-                </div>
-                <div class="gauge-sub" id="gauge-zram-sub">-- MB / -- MB</div>
-              </article>
-
-              <article class="card gauge-card">
-                <div class="gauge-header">
-                  <span class="card-title">Carga de CPU</span>
-                  <span class="badge badge-warn" id="gauge-cpu-badge">--%</span>
-                </div>
-                <div class="gauge-svg-wrap">
-                  <svg class="gauge-svg" viewBox="0 0 160 96" aria-hidden="true">
-                    <path class="gauge-track" d="M 20 82 A 60 60 0 0 1 140 82"></path>
-                    <path class="gauge-arc gauge-arc-warn" id="gauge-cpu-arc" d="M 20 82 A 60 60 0 0 1 140 82" stroke-dasharray="188.5" stroke-dashoffset="188.5"></path>
-                  </svg>
-                  <div class="gauge-center-value" id="gauge-cpu-value">--%</div>
-                </div>
-                <div class="gauge-sub" id="gauge-cpu-sub">Procesos activos en vivo</div>
-              </article>
-            </div>
-
-            <div class="dashboard-split">
-              <article class="card">
-                <div class="card-header-row">
-                  <div>
-                    <h3 class="card-title">Top procesos / señales de anuncios</h3>
-                    <p class="card-desc">Los 6 paquetes con mayor impacto o señales publicitarias</p>
-                  </div>
-                  <button type="button" class="btn btn-ghost btn-sm" id="btn-go-optimizer">Ver todos →</button>
-                </div>
-                <div class="table-wrap">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>Paquete</th>
-                        <th>RAM / CPU</th>
-                        <th>Señal</th>
-                        <th>Acción</th>
-                      </tr>
-                    </thead>
-                    <tbody id="dashboard-top-table">
-                      <tr><td colspan="4" class="empty-cell">Ejecuta un escaneo para ver recomendaciones.</td></tr>
-                    </tbody>
-                  </table>
-                </div>
-              </article>
-
-              <div class="dashboard-side-col">
-                <article class="card">
-                  <div class="card-header-row">
-                    <div>
-                      <h3 class="card-title">Terminal IA rápida</h3>
-                      <p class="card-desc">Abre una sesión PTY con <code>ANDROID_SERIAL</code> heredado</p>
-                    </div>
-                  </div>
-                  <div class="quick-terminal-grid" id="quick-terminal-grid">
-                    <button type="button" class="quick-terminal-btn" data-preset="bash">Bash</button>
-                    <button type="button" class="quick-terminal-btn" data-preset="opencode">Opencode</button>
-                    <button type="button" class="quick-terminal-btn" data-preset="codex">Codex</button>
-                    <button type="button" class="quick-terminal-btn" data-preset="claude">Claude</button>
-                    <button type="button" class="quick-terminal-btn" data-preset="agy">agy</button>
-                  </div>
-                </article>
-
-                <article class="card">
-                  <div class="card-header-row">
-                    <h3 class="card-title">Almacenamiento</h3>
-                  </div>
-                  <div id="dashboard-storage-list" class="stack-list">
-                    <div class="empty-cell">Sin datos de particiones aún.</div>
-                  </div>
-                </article>
-              </div>
-            </div>
-          </section>
-
-          <!-- 2. OPTIMIZADOR -->
-          <section class="view-panel" id="view-optimizer" data-view-panel="optimizer" hidden>
-            <article class="card">
-              <div class="toolbar-row">
-                <div class="filter-chips" role="group" aria-label="Filtros del optimizador">
-                  <button type="button" class="chip is-active" data-opt-filter="all">Todos</button>
-                  <button type="button" class="chip" data-opt-filter="ads">Con anuncios</button>
-                  <button type="button" class="chip" data-opt-filter="heavy">Alto consumo</button>
-                  <button type="button" class="chip" data-opt-filter="user">Apps usuario</button>
-                  <button type="button" class="chip" data-opt-filter="disabled">Deshabilitadas</button>
-                </div>
-                <div class="toolbar-right">
-                  <input type="search" id="optimizer-search" class="input-field" placeholder="Buscar paquete…" aria-label="Buscar paquete" />
-                  <span class="muted-text" id="optimizer-count">0 paquetes</span>
-                </div>
-              </div>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>Paquete</th>
-                      <th>Tipo</th>
-                      <th>RAM / CPU</th>
-                      <th>Señales</th>
-                      <th>Acciones controladas</th>
-                    </tr>
-                  </thead>
-                  <tbody id="optimizer-table">
-                    <tr><td colspan="5" class="empty-cell">Sin datos. Pulsa Re-escanear para analizar paquetes.</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </article>
-          </section>
-
-          <!-- 3. ANUNCIOS -->
-          <section class="view-panel" id="view-ads" data-view-panel="ads" hidden>
-            <div class="ads-top-grid">
-              <article class="card">
-                <div class="card-header-row">
-                  <div>
-                    <h3 class="card-title">Ajustes de publicidad del sistema</h3>
-                    <p class="card-desc">Telemetría y configuración de anuncios detectada por ADB</p>
-                  </div>
-                </div>
-                <div id="ads-system-settings" class="kv-grid">
-                  <div class="empty-cell">Ejecuta un escaneo para leer ajustes de anuncios.</div>
-                </div>
-              </article>
-
-              <article class="card">
-                <div class="card-header-row">
-                  <div>
-                    <h3 class="card-title">Vigilante en vivo (ads --watch)</h3>
-                    <p class="card-desc">Detecta ventanas emergentes y actividad sospechosa en tiempo real</p>
-                  </div>
-                  <button type="button" class="btn btn-emerald btn-sm" id="btn-ads-watch-toggle">Iniciar vigilancia</button>
-                </div>
-                <div class="watch-status-line" id="ads-watch-status">Inactivo</div>
-                <div class="watch-log" id="ads-watch-log"></div>
-              </article>
-            </div>
-
-            <article class="card">
-              <div class="toolbar-row">
-                <div class="toolbar-left">
-                  <h3 class="card-title">Hallazgos de publicidad</h3>
-                  <select id="ads-confidence-filter" class="select-sm" aria-label="Filtrar por confianza">
-                    <option value="all">Todas las confianzas</option>
-                    <option value="Alta">Confianza Alta</option>
-                    <option value="Media">Confianza Media</option>
-                    <option value="Baja">Confianza Baja</option>
-                  </select>
-                </div>
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-export-ads">Exportar JSON</button>
-              </div>
-              <div id="ads-findings-list" class="stack-list">
-                <div class="empty-cell">Sin hallazgos registrados todavía.</div>
-              </div>
-            </article>
-          </section>
-
-          <!-- 4. INSTALADOR APK -->
-          <section class="view-panel" id="view-installer" data-view-panel="installer" hidden>
-            <div class="two-col-grid">
-              <article class="card">
-                <h3 class="card-title">Instalar APK local</h3>
-                <p class="card-desc">Sube un archivo <code>.apk</code> desde tu Linux Mint e instálalo vía <code>adb install</code> con confirmación.</p>
-                <div class="dropzone" id="apk-dropzone" tabindex="0">
-                  <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="17 8 12 3 7 8"></polyline>
-                    <line x1="12" y1="3" x2="12" y2="15"></line>
-                  </svg>
-                  <p>Arrastra un archivo <strong>.apk</strong> aquí o selecciónalo manualmente</p>
-                  <input type="file" id="apk-file-input" accept=".apk" hidden />
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-pick-apk">Elegir archivo APK</button>
-                </div>
-                <div class="selected-file-bar" id="selected-apk-info">Ningún archivo seleccionado</div>
-                <button type="button" class="btn btn-primary" id="btn-install-local-apk" disabled>Instalar APK seleccionado</button>
-              </article>
-
-              <article class="card">
-                <h3 class="card-title">Instalar desde GitHub Releases</h3>
-                <p class="card-desc">Pega la URL de un release en GitHub; SaludMovil inspeccionará los assets <code>.apk</code> antes de confirmar.</p>
-                <div class="input-group">
-                  <label class="sr-only" for="github-apk-url">URL de GitHub Releases</label>
-                  <input type="url" id="github-apk-url" class="input-field" placeholder="https://github.com/usuario/repo/releases/latest" />
-                  <button type="button" class="btn btn-secondary" id="btn-preview-github-apk">Verificar</button>
-                </div>
-                <div class="preview-box" id="github-preview-box">Introduce una URL de release para previsualizar el APK.</div>
-                <button type="button" class="btn btn-emerald" id="btn-install-github-apk" disabled>Descargar e instalar APK</button>
-              </article>
-            </div>
-            <article class="card">
-              <h3 class="card-title">Estado de instalación</h3>
-              <div id="install-status-box" class="muted-text">Listo para instalar paquetes en el dispositivo seleccionado.</div>
-            </article>
-          </section>
-
-          <!-- 5. HISTORIAL -->
-          <section class="view-panel" id="view-history" data-view-panel="history" hidden>
-            <article class="card">
-              <div class="toolbar-row">
-                <div class="filter-chips" role="group" aria-label="Filtros de historial">
-                  <button type="button" class="chip is-active" data-history-filter="all">Todos</button>
-                  <button type="button" class="chip" data-history-filter="reversible">Reversibles</button>
-                  <button type="button" class="chip" data-history-filter="failed">Con error / bloqueados</button>
-                </div>
-                <div class="toolbar-right">
-                  <input type="search" id="history-search" class="input-field" placeholder="Buscar en bitácora…" aria-label="Buscar en bitácora" />
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-history">Actualizar</button>
-                </div>
-              </div>
-              <div id="history-list" class="stack-list">
-                <div class="empty-cell">Cargando bitácora de operaciones…</div>
-              </div>
-            </article>
-          </section>
-
-          <!-- 6. TERMINAL IA -->
-          <section class="view-panel" id="view-terminal" data-view-panel="terminal" hidden>
-            <article class="card terminal-page-card">
-              <div class="toolbar-row">
-                <div class="terminal-presets-bar" id="terminal-page-presets">
-                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="bash">Bash</button>
-                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="opencode">Opencode</button>
-                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="codex">Codex</button>
-                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="claude">Claude</button>
-                  <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="agy">agy</button>
-                </div>
-                <div class="toolbar-right">
-                  <span class="badge badge-info" id="terminal-serial-badge">ANDROID_SERIAL: —</span>
-                  <button type="button" class="btn btn-ghost btn-sm" id="btn-terminal-clear">Limpiar</button>
-                </div>
-              </div>
-              <div class="terminal-tabs-bar" id="terminal-tabs-bar"></div>
-              <div class="terminal-stage" id="terminal-page-stage"></div>
-            </article>
-          </section>
-
-          <!-- 7. AJUSTES -->
-          <section class="view-panel" id="view-settings" data-view-panel="settings" hidden>
-            <div class="two-col-grid">
-              <article class="card">
-                <h3 class="card-title">Apariencia y telemetría</h3>
-                <div class="setting-row">
-                  <div>
-                    <strong>Tema de la interfaz</strong>
-                    <p class="card-desc">Respeta el tema del sistema o fíjalo en claro/oscuro.</p>
-                  </div>
-                  <div class="filter-chips" role="group" aria-label="Selector de tema">
-                    <button type="button" class="chip" data-theme-choice="light">Claro</button>
-                    <button type="button" class="chip" data-theme-choice="dark">Oscuro</button>
-                    <button type="button" class="chip is-active" data-theme-choice="system">Sistema</button>
-                  </div>
-                </div>
-
-                <div class="setting-row">
-                  <div>
-                    <strong>Intervalo de refresco en vivo</strong>
-                    <p class="card-desc">Frecuencia del stream WebSocket de RAM, ZRAM, CPU y batería.</p>
-                  </div>
-                  <div class="range-wrap">
-                    <input type="range" id="setting-interval" min="1" max="15" step="1" value="3" aria-label="Intervalo de refresco en segundos" />
-                    <strong id="setting-interval-label">3 s</strong>
-                  </div>
-                </div>
-              </article>
-
-              <article class="card">
-                <h3 class="card-title">Seguridad y accesos directos</h3>
-                <div class="kv-grid" id="settings-server-info">
-                  <div class="kv-item"><span>Servidor local</span><strong>127.0.0.1 (Loopback)</strong></div>
-                  <div class="kv-item"><span>Privacidad PII</span><strong>Redacción activa</strong></div>
-                  <div class="kv-item"><span>Bitácora</span><strong>logs/operations.jsonl</strong></div>
-                </div>
-                <div class="settings-btn-row">
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-mem">Extensión de memoria</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-scrcpy">Abrir scrcpy</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-wifi">Activar ADB Wi-Fi</button>
-                </div>
-              </article>
-            </div>
-          </section>
-        </main>
       </div>
-    </div>
 
-    <!-- Slide-over Quick Terminal Drawer (used when opening Terminal from outside view-terminal) -->
-    <aside class="terminal-drawer" id="terminal-drawer" hidden aria-label="Terminal rápida">
-      <div class="drawer-header">
-        <div class="drawer-title-group">
-          <strong>Terminal PTY</strong>
-          <span class="badge badge-info" id="drawer-serial-badge">ANDROID_SERIAL: —</span>
-        </div>
-        <div class="drawer-actions">
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-drawer-expand">Vista completa</button>
-          <button type="button" class="icon-btn" id="btn-close-drawer" aria-label="Cerrar terminal">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
-          </button>
-        </div>
+      <!-- Pie de Sidebar -->
+      <div class="pt-gutter-md border-t border-light-on-primary/15">
+        <button type="button" data-view="settings" class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Ajustes</span>
+        </button>
       </div>
-      <div class="terminal-presets-bar" id="drawer-presets-bar">
-        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="bash">Bash</button>
-        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="opencode">Opencode</button>
-        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="codex">Codex</button>
-        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="claude">Claude</button>
-        <button type="button" class="btn btn-secondary btn-sm terminal-preset-btn" data-preset="agy">agy</button>
-      </div>
-      <div class="terminal-stage" id="terminal-drawer-stage"></div>
     </aside>
 
-    <!-- Single Shared Terminal Mount Node (moved between #terminal-page-stage and #terminal-drawer-stage) -->
-    <div id="terminal-mount" class="terminal-mount" hidden></div>
+    <!-- Lienzo Principal -->
+    <main class="flex-1 min-w-0 p-page-margin flex flex-col gap-gutter-lg">
 
-    <!-- Native Confirmation Dialog -->
-    <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
-      <form method="dialog" class="dialog-body" id="confirm-form">
-        <div class="dialog-header">
-          <h2 id="confirm-title">Confirmar acción en el dispositivo</h2>
-        </div>
-        <p id="confirm-what" class="dialog-lead"></p>
-        <div class="dialog-detail">
-          <div class="dialog-label">Comando ADB a ejecutar</div>
-          <code id="confirm-command" class="code-block"></code>
-        </div>
-        <div class="dialog-detail">
-          <div class="dialog-label">Comando de reversión</div>
-          <code id="confirm-rollback" class="code-block"></code>
-        </div>
-        <div id="confirm-warning" class="dialog-warning" hidden></div>
-        <div id="confirm-reinforced-wrap" class="dialog-reinforced" hidden>
-          <label for="confirm-reinforced-input">Escribe <strong>DESINSTALAR</strong> para confirmar esta acción:</label>
-          <input type="text" id="confirm-reinforced-input" class="input-field" autocomplete="off" />
-        </div>
-        <div class="dialog-footer">
-          <button type="button" class="btn btn-secondary" id="confirm-cancel-btn" autofocus>Cancelar</button>
-          <button type="button" class="btn btn-danger" id="confirm-accept-btn">Confirmar y ejecutar</button>
-        </div>
-      </form>
-    </dialog>
+      <!-- Cabecera: Dispositivo + Buscador + Acciones Rápidas (Exact Stitch) -->
+      <header class="flex flex-col gap-gutter-md">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <!-- Selector y estado del dispositivo -->
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center gap-gutter-sm">
+              <h1 id="header-device-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">Esperando dispositivo…</h1>
+              <div class="relative inline-flex items-center">
+                <select id="device-select" aria-label="Cambiar dispositivo conectado" class="px-2.5 py-1 rounded-full bg-light-surface-container-low text-light-on-surface-variant border border-light-outline-variant/40 font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change focus:outline-none focus:ring-2 focus:ring-light-primary">
+                  <option value="">Sin dispositivos ADB</option>
+                </select>
+              </div>
+            </div>
+            <div class="flex items-center gap-gutter-sm">
+              <span id="badge-dot" data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="Estado de conexión ADB" class="inline-block w-2.5 h-2.5 rounded-full bg-light-outline shrink-0"></span>
+              <p id="header-device-subtitle" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+                Conecta tu teléfono con Depuración USB • 127.0.0.1
+              </p>
+            </div>
+          </div>
 
-    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+          <!-- Buscador y Utilidades -->
+          <div class="flex items-center gap-gutter-sm">
+            <div class="relative w-72">
+              <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+              <input id="global-search" type="search" aria-label="Buscar apps o procesos" placeholder="Buscar apps o procesos..." class="w-full pl-9 pr-4 py-2 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/60 font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:outline-none focus:ring-2 focus:ring-light-primary focus:border-light-primary shadow-sm" />
+            </div>
 
-    <script src="/static/vendor/xterm.js"></script>
-    <script src="/static/vendor/addon-fit.js"></script>
-    <script src="/static/terminal.js"></script>
-    <script src="/static/app.js"></script>
-  </body>
+            <button id="button-icon" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Ver bitácora de auditoría" class="inline-flex items-center justify-center w-10 h-10 rounded-md bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/60 hover:bg-light-surface-container-low transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary shadow-sm">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">notifications</span>
+            </button>
+
+            <button id="button-icon-menu" data-component-id="button-icon-menu" data-component-type="button" data-component-variant="icon" type="button" aria-label="Re-escanear dispositivo" class="inline-flex items-center justify-center w-10 h-10 rounded-md bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/60 hover:bg-light-surface-container-low transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary shadow-sm">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">refresh</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- =====================================================================
+           VISTA 1: DASHBOARD (Exact Stitch 7 cols / 5 cols)
+           ===================================================================== -->
+      <section id="view-dashboard" data-view-panel="dashboard" class="grid grid-cols-12 gap-gutter-lg items-start">
+
+        <!-- Columna Izquierda: Métricas en vivo + Apps y Anuncios -->
+        <div class="col-span-12 lg:col-span-7 flex flex-col gap-gutter-lg">
+
+          <!-- Fila de Telemetría: Gauge RAM/CPU + Batería/Temp -->
+          <div class="grid grid-cols-12 gap-gutter-md items-stretch">
+
+            <!-- Tarjeta Uso de RAM y CPU (2 Gauges) -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="col-span-12 sm:col-span-8 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col justify-between gap-gutter-md h-full">
+              <header class="flex items-start justify-between gap-gutter-sm">
+                <div class="flex items-start gap-gutter-sm">
+                  <div class="w-8 h-8 rounded-md bg-success-container text-success flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-[20px]" aria-hidden="true">bolt</span>
+                  </div>
+                  <div>
+                    <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Uso de RAM y CPU</h2>
+                    <p id="telemetry-interval-caption" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Telemetría en tiempo real (4s)</p>
+                  </div>
+                </div>
+                <span id="telemetry-health-badge" data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container shrink-0">
+                  <span id="telemetry-health-dot" class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+                  <span id="telemetry-health-label" data-design-text-token="label-sm" class="font-label text-label-sm">En vivo</span>
+                </span>
+              </header>
+
+              <!-- Dos Gauges Semicirculares: RAM y CPU -->
+              <div class="grid grid-cols-2 gap-gutter-md items-end py-1">
+
+                <!-- Gauge 1: RAM -->
+                <div class="flex flex-col items-center gap-1.5">
+                  <div class="relative w-full max-w-[168px] h-24 flex items-end justify-center">
+                    <svg viewBox="0 0 160 95" class="w-full h-full overflow-visible" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="ramGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                          <stop offset="0%" stop-color="#0A7B73"></stop>
+                          <stop offset="100%" stop-color="#00B894"></stop>
+                        </linearGradient>
+                      </defs>
+                      <path d="M 20 82 A 60 60 0 0 1 140 82" fill="none" stroke="#E3F8F2" stroke-width="12" stroke-linecap="round"></path>
+                      <path id="gauge-ram-arc" d="M 20 82 A 60 60 0 0 1 140 82" fill="none" stroke="url(#ramGaugeGrad)" stroke-width="12" stroke-linecap="round" stroke-dasharray="188.5" stroke-dashoffset="188.5"></path>
+                      <text x="14" y="94" fill="#3E4947" font-size="9" font-family="Instrument Sans, sans-serif">0%</text>
+                      <text x="130" y="94" fill="#3E4947" font-size="9" font-family="Instrument Sans, sans-serif">100%</text>
+                    </svg>
+                    <div class="absolute bottom-1 flex flex-col items-center text-center">
+                      <span id="gauge-ram-pct" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface tabular-nums leading-none">--%</span>
+                      <span id="gauge-ram-sub" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">-- / -- MB</span>
+                    </div>
+                  </div>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Memoria RAM</span>
+                </div>
+
+                <!-- Gauge 2: CPU -->
+                <div class="flex flex-col items-center gap-1.5">
+                  <div class="relative w-full max-w-[168px] h-24 flex items-end justify-center">
+                    <svg viewBox="0 0 160 95" class="w-full h-full overflow-visible" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="cpuGaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                          <stop offset="0%" stop-color="#005CBB"></stop>
+                          <stop offset="100%" stop-color="#0A7B73"></stop>
+                        </linearGradient>
+                      </defs>
+                      <path d="M 20 82 A 60 60 0 0 1 140 82" fill="none" stroke="#DCE9FF" stroke-width="12" stroke-linecap="round"></path>
+                      <path id="gauge-cpu-arc" d="M 20 82 A 60 60 0 0 1 140 82" fill="none" stroke="url(#cpuGaugeGrad)" stroke-width="12" stroke-linecap="round" stroke-dasharray="188.5" stroke-dashoffset="188.5"></path>
+                      <text x="14" y="94" fill="#3E4947" font-size="9" font-family="Instrument Sans, sans-serif">0%</text>
+                      <text x="130" y="94" fill="#3E4947" font-size="9" font-family="Instrument Sans, sans-serif">100%</text>
+                    </svg>
+                    <div class="absolute bottom-1 flex flex-col items-center text-center">
+                      <span id="gauge-cpu-pct" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface tabular-nums leading-none">--%</span>
+                      <span id="gauge-cpu-sub" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Procesos activos</span>
+                    </div>
+                  </div>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Carga CPU</span>
+                </div>
+
+              </div>
+
+              <footer class="flex items-center justify-between gap-gutter-sm pt-1 border-t border-light-outline-variant/30">
+                <span id="dash-zram-footer" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">ZRAM activa: -- / -- MB</span>
+                <span id="dash-soc-footer" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">ADB Loopback</span>
+              </footer>
+            </article>
+
+            <!-- Tarjeta Batería y Temperatura -->
+            <article data-component-id="card-elevated-battery" data-component-type="card" data-component-variant="elevated" class="col-span-12 sm:col-span-4 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col justify-between gap-gutter-md h-full">
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="material-symbols-outlined text-[20px] text-light-on-surface-variant" aria-hidden="true">battery_charging_80</span>
+                  <span id="dash-battery-source" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">USB</span>
+                </div>
+                <span id="dash-battery-level" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface tabular-nums">--%</span>
+                <span id="dash-battery-status" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Batería • --</span>
+              </div>
+
+              <div class="border-t border-light-outline-variant/40 pt-gutter-sm flex flex-col gap-1">
+                <span class="material-symbols-outlined text-[20px] text-light-on-surface-variant" aria-hidden="true">device_thermostat</span>
+                <span id="dash-battery-temp" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface tabular-nums">--°C</span>
+                <span id="dash-temp-label" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Temperatura</span>
+              </div>
+
+              <footer class="pt-1">
+                <span id="dash-battery-health-pill" data-component-id="badge-success-battery" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center justify-center w-full gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container">
+                  <span id="dash-battery-health-text" data-design-text-token="label-sm" class="font-label text-label-sm">Salud: --</span>
+                </span>
+              </footer>
+            </article>
+          </div>
+
+          <!-- Sección Apps y Anuncios -->
+          <section class="flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-md">
+              <div>
+                <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Apps y Anuncios</h2>
+                <p id="dash-apps-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">Priorizadas por consumo y señales publicitarias</p>
+              </div>
+              <button type="button" id="dash-go-optimizer" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-light-surface-container-low text-light-primary hover:bg-light-surface-container transition-colors duration-state-change">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">Ver todas en Optimizador</span>
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
+              </button>
+            </div>
+
+            <!-- Grid 3x2 de Tarjetas de Apps -->
+            <div id="dashboard-apps-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md items-stretch">
+              <article class="col-span-1 sm:col-span-3 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 text-center text-body-sm text-light-on-surface-variant">
+                Ejecuta un escaneo o conecta tu dispositivo para ver las 6 apps priorizadas.
+              </article>
+            </div>
+          </section>
+        </div>
+
+        <!-- Columna Derecha: Acciones Rápidas + Estado del Dispositivo + Terminal IA -->
+        <div class="col-span-12 lg:col-span-5 flex flex-col gap-gutter-lg">
+
+          <!-- Fila de 4 Botones de Acción Rápida -->
+          <div class="grid grid-cols-4 gap-gutter-sm items-stretch">
+            <button id="btn-quick-wifi" data-component-id="button-with-icon-wifi" data-component-type="button" data-component-variant="with-icon" type="button" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-md bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 shadow-sm hover:bg-light-surface-container-low transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+              <span class="material-symbols-outlined text-[22px] text-light-on-surface" aria-hidden="true">wifi</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">ADB Wi-Fi</span>
+            </button>
+
+            <button id="btn-quick-scrcpy" data-component-id="button-with-icon-scrcpy" data-component-type="button" data-component-variant="with-icon" type="button" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-md bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 shadow-sm hover:bg-light-surface-container-low transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+              <span class="material-symbols-outlined text-[22px] text-light-on-surface" aria-hidden="true">screen_share</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">scrcpy</span>
+            </button>
+
+            <button id="btn-quick-rescan" data-component-id="button-with-icon-rescan" data-component-type="button" data-component-variant="with-icon" type="button" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-md bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 shadow-sm hover:bg-light-surface-container-low transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+              <span class="material-symbols-outlined text-[22px] text-light-on-surface" aria-hidden="true">refresh</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Re-escanear</span>
+            </button>
+
+            <button id="btn-vigilante" data-component-id="button-with-icon-vigilante" data-component-type="button" data-component-variant="primary" type="button" aria-pressed="false" class="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-md bg-accent-emerald text-on-accent-emerald shadow-sm hover:opacity-90 transition-opacity duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">vital_signs</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm font-semibold">Vigilante</span>
+            </button>
+          </div>
+
+          <!-- Tarjeta Estado del Dispositivo (con SVG vectorial Stitch) -->
+          <article data-component-id="card-elevated-device" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Estado del Dispositivo</h2>
+              <span id="device-card-os" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Android / HyperOS</span>
+            </header>
+
+            <div class="grid grid-cols-12 gap-gutter-md items-center">
+              <!-- Ilustración vectorial del teléfono -->
+              <div class="col-span-5 flex items-center justify-center">
+                <svg viewBox="0 0 140 150" class="w-32 h-36" aria-hidden="true">
+                  <circle cx="70" cy="80" r="56" fill="#EFF4FF"></circle>
+                  <path d="M28 122 C16 104, 20 82, 36 74 C40 92, 38 110, 28 122 Z" fill="#00B894" opacity="0.85"></path>
+                  <path d="M32 124 C28 106, 36 92, 48 88 C46 104, 42 116, 32 124 Z" fill="#0A7B73"></path>
+                  <rect x="44" y="18" width="68" height="114" rx="12" fill="#0E2439"></rect>
+                  <rect x="48" y="22" width="60" height="106" rx="9" fill="#FFFFFF"></rect>
+                  <circle cx="78" cy="28" r="2.2" fill="#0E2439"></circle>
+                  <rect x="56" y="38" width="44" height="8" rx="4" fill="#E3F8F2"></rect>
+                  <rect x="56" y="54" width="32" height="6" rx="3" fill="#DCE9FF"></rect>
+                  <rect x="56" y="66" width="44" height="22" rx="6" fill="#EFF4FF"></rect>
+                  <circle cx="78" cy="108" r="10" fill="#E3F8F2"></circle>
+                  <path d="M74 108 L77 111 L83 105" fill="none" stroke="#007A5A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
+              </div>
+
+              <!-- Métricas de RAM, ZRAM y Almacenamiento -->
+              <div class="col-span-7 flex flex-col gap-gutter-sm">
+                <div>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">RAM física:</p>
+                  <p id="device-ram-summary" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface tabular-nums">-- / -- MB</p>
+                  <div class="flex items-center justify-between gap-1 mt-0.5">
+                    <span id="device-zram-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">ZRAM: -- / -- MB</span>
+                    <button id="btn-hyperos-extension" type="button" class="font-label text-label-sm text-light-primary hover:underline">Extensión</button>
+                  </div>
+                </div>
+
+                <div class="pt-1 flex flex-col gap-1.5">
+                  <p id="device-storage-free" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface tabular-nums">-- libres</p>
+                  <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden">
+                    <div id="device-storage-bar" class="h-full rounded-full bg-accent-emerald" style="width: 0%"></div>
+                  </div>
+                  <p id="device-storage-pct" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">Almacenamiento /data</p>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Tarjeta Mini Terminal IA Integrada -->
+          <article data-component-id="card-elevated-terminal" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <div class="w-7 h-7 rounded-sm bg-sidebar-bottom text-light-on-primary flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">terminal</span>
+                </div>
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Terminal IA Integrada</h2>
+              </div>
+
+              <button id="terminal-toggle" data-component-id="toggle-standard" data-component-type="toggle" data-component-variant="standard" type="button" role="switch" aria-checked="true" aria-label="Abrir Terminal IA completa" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-light-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+                <span class="pointer-events-none inline-block h-5 w-5 translate-x-5 rounded-full bg-light-surface-container-lowest shadow-sm transition-transform duration-state-change"></span>
+              </button>
+            </header>
+
+            <!-- Pestañas de Agentes / Shell -->
+            <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Perfiles de terminal IA">
+              <button type="button" role="tab" aria-selected="true" data-agent-tab="bash" class="px-3 py-1 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm transition-colors duration-state-change">Bash</button>
+              <button type="button" role="tab" aria-selected="false" data-agent-tab="opencode" class="px-3 py-1 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Opencode</button>
+              <button type="button" role="tab" aria-selected="false" data-agent-tab="codex" class="px-3 py-1 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Codex</button>
+              <button type="button" role="tab" aria-selected="false" data-agent-tab="claude" class="px-3 py-1 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Claude</button>
+              <button type="button" role="tab" aria-selected="false" data-agent-tab="agy" class="px-3 py-1 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">agy</button>
+            </div>
+
+            <!-- Consola rápida -->
+            <div id="terminal-body" class="rounded-md bg-sidebar-bottom text-light-on-primary p-gutter-md font-mono text-mono-sm flex flex-col gap-1">
+              <p id="terminal-line-1" class="text-accent-emerald">saludmovil:~/movil$ redmi-ai status</p>
+              <p id="terminal-line-2" class="text-light-on-primary/90">Pulsa cualquier perfil arriba para abrir sesión PTY real con ANDROID_SERIAL.</p>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 9: CONSUMO EN VIVO (RAM/CPU System Monitor)
+           ===================================================================== -->
+      <section id="view-live-monitor" data-view-panel="live-monitor" hidden class="flex flex-col gap-gutter-lg">
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Consumo en vivo — Monitor de RAM y CPU</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              Procesos y apps consumiendo RAM (<code class="font-mono text-mono-sm">dumpsys meminfo</code>) y CPU (<code class="font-mono text-mono-sm">top</code>) en tiempo real sin root.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm">
+              <span id="lm-status-dot" class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+              <span id="lm-status-pill">En vivo</span>
+            </span>
+
+            <select id="lm-interval-select" aria-label="Intervalo de refresco" class="px-3 py-1.5 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/60 font-label text-label-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary">
+              <option value="3" selected>Cada 3s</option>
+              <option value="5">Cada 5s</option>
+              <option value="10">Cada 10s</option>
+            </select>
+
+            <select id="lm-limit-select" aria-label="Límite de procesos" class="px-3 py-1.5 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/60 font-label text-label-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary">
+              <option value="30">Top 30</option>
+              <option value="50" selected>Top 50</option>
+              <option value="200">Todos (200)</option>
+            </select>
+
+            <button id="btn-lm-pause-toggle" type="button" aria-pressed="false" class="inline-flex items-center gap-1.5 px-gutter-md py-2 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-sm transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">vital_signs</span>
+              <span id="lm-pause-label">Pausar</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 4 Tarjetas compactas en vivo -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
+          <article class="bg-light-surface-container-lowest rounded-lg p-gutter-md border border-light-outline-variant/40 shadow-sm flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-on-surface-variant">RAM usada / total</span>
+              <span class="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">memory</span>
+            </div>
+            <p id="lm-ram-val" class="font-headline text-headline-md text-light-on-surface tabular-nums">-- / -- MB</p>
+            <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden flex">
+              <div id="lm-ram-bar-apps" class="h-full bg-accent-emerald" style="width: 0%"></div>
+              <div id="lm-ram-bar-sys" class="h-full bg-light-secondary" style="width: 0%"></div>
+            </div>
+            <p id="lm-ram-legend" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">Apps -- • Sistema -- • Libre --</p>
+          </article>
+
+          <article class="bg-light-surface-container-lowest rounded-lg p-gutter-md border border-light-outline-variant/40 shadow-sm flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-on-surface-variant">ZRAM (Solo lectura)</span>
+              <span class="material-symbols-outlined text-[18px] text-success" aria-hidden="true">bolt</span>
+            </div>
+            <p id="lm-zram-val" class="font-headline text-headline-md text-light-on-surface tabular-nums">-- / -- MB</p>
+            <div class="w-full h-2.5 rounded-full bg-light-surface-container overflow-hidden">
+              <div id="lm-zram-bar" class="h-full bg-light-primary" style="width: 0%"></div>
+            </div>
+            <p id="lm-zram-sub" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">Swap comprimido en memoria</p>
+          </article>
+
+          <article class="bg-light-surface-container-lowest rounded-lg p-gutter-md border border-light-outline-variant/40 shadow-sm flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-on-surface-variant">Carga de CPU</span>
+              <span class="material-symbols-outlined text-[18px] text-light-secondary" aria-hidden="true">vital_signs</span>
+            </div>
+            <p id="lm-cpu-val" class="font-headline text-headline-md text-light-on-surface tabular-nums">--%</p>
+            <p id="lm-proc-count" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">0 procesos activos</p>
+          </article>
+
+          <article class="bg-light-surface-container-lowest rounded-lg p-gutter-md border border-light-outline-variant/40 shadow-sm flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-on-surface-variant">Batería y Temperatura</span>
+              <span class="material-symbols-outlined text-[18px] text-warning" aria-hidden="true">battery_charging_80</span>
+            </div>
+            <p id="lm-bat-val" class="font-headline text-headline-md text-light-on-surface tabular-nums">--%</p>
+            <p id="lm-temp-sub" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">-- °C • --</p>
+          </article>
+        </div>
+
+        <!-- Controles de tabla -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-sm" role="tablist" aria-label="Filtrar procesos">
+            <button type="button" role="tab" aria-selected="true" data-lm-filter="all" class="px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm transition-colors duration-state-change">Todos</button>
+            <button type="button" role="tab" aria-selected="false" data-lm-filter="user" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Solo Usuario</button>
+            <button type="button" role="tab" aria-selected="false" data-lm-filter="system" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Solo Sistema</button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <select id="lm-sort-select" aria-label="Ordenar procesos por" class="px-3 py-1.5 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/60 font-label text-label-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary">
+              <option value="ram" selected>Orden: RAM (mayor)</option>
+              <option value="cpu">Orden: CPU (%)</option>
+              <option value="name">Orden: Nombre (A-Z)</option>
+            </select>
+            <input id="lm-search" type="search" aria-label="Buscar proceso o paquete" placeholder="Buscar proceso o paquete..." class="px-3 py-1.5 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/60 font-body text-body-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary" />
+            <span id="lm-visible-count" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">0 mostrados</span>
+          </div>
+        </div>
+
+        <!-- Tabla de procesos en vivo -->
+        <section class="bg-light-surface-container-lowest rounded-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-light-outline-variant/40 bg-light-surface-container-low/60">
+                  <th scope="col" class="py-3.5 px-gutter-lg font-label text-label-sm text-light-on-surface-variant">App / Proceso</th>
+                  <th scope="col" class="py-3.5 px-gutter-md font-label text-label-sm text-light-on-surface-variant">RAM (PSS)</th>
+                  <th scope="col" class="py-3.5 px-gutter-md font-label text-label-sm text-light-on-surface-variant">CPU (%)</th>
+                  <th scope="col" class="py-3.5 px-gutter-md font-label text-label-sm text-light-on-surface-variant">PID / Usuario</th>
+                  <th scope="col" class="py-3.5 px-gutter-lg font-label text-label-sm text-light-on-surface-variant text-right">Acción rápida</th>
+                </tr>
+              </thead>
+              <tbody id="lm-rows" class="divide-y divide-light-outline-variant/30">
+                <tr>
+                  <td colspan="5" class="py-8 px-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant">
+                    Abre esta pestaña con un dispositivo conectado para iniciar el monitor en tiempo real.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 8: ANÁLISIS E HISTORIAL DE SNAPSHOTS (Stitch)
+           ===================================================================== -->
+      <section id="view-analyses" data-view-panel="analyses" hidden class="flex flex-col gap-gutter-lg">
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Análisis del Dispositivo</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              Ejecuta un diagnóstico completo (<code class="font-mono text-mono-sm">run_full_inspection</code>), guárdalo sanitizado en <code class="font-mono text-mono-sm">reports/</code> y consulta snapshots pasados.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span id="analysis-status-pill" role="status" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface-variant font-label text-label-sm">Listo</span>
+            <button id="btn-run-analysis" type="button" class="inline-flex items-center gap-gutter-sm px-gutter-lg py-2.5 rounded-md bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container font-label text-label-lg transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">query_stats</span>
+              <span>Analizar dispositivo</span>
+            </button>
+          </div>
+        </section>
+
+        <div class="grid grid-cols-12 gap-gutter-lg items-start">
+          <!-- Columna Izquierda: Historial de Análisis (5 cols) -->
+          <aside class="col-span-12 lg:col-span-5 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <div class="w-8 h-8 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">folder_open</span>
+                </div>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Historial de Análisis</h3>
+              </div>
+              <span id="analyses-count-badge" class="px-2.5 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm tabular-nums">0</span>
+            </header>
+
+            <div id="analyses-history-list" class="flex flex-col gap-gutter-sm">
+              <div class="rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant">
+                No hay análisis guardados aún. Pulsa "Analizar dispositivo" para crear el primero.
+              </div>
+            </div>
+          </aside>
+
+          <!-- Columna Derecha: Detalle del Análisis Seleccionado (7 cols) -->
+          <section id="analysis-detail-panel" class="col-span-12 lg:col-span-7 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex flex-wrap items-start justify-between gap-gutter-md pb-gutter-sm border-b border-light-outline-variant/30">
+              <div>
+                <h3 id="analysis-detail-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Selecciona un análisis</h3>
+                <p id="analysis-detail-meta" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Los reportes se guardan sanitizados en reports/</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-gutter-xs">
+                <button id="btn-export-analysis-md" type="button" disabled class="px-3 py-1.5 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Exportar MD</button>
+                <button id="btn-export-analysis-json" type="button" disabled class="px-3 py-1.5 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Exportar JSON</button>
+                <button id="btn-delete-analysis" type="button" disabled class="px-3 py-1.5 rounded-md bg-light-error-container text-light-on-error-container hover:opacity-90 font-label text-label-sm transition-opacity duration-state-change">Eliminar</button>
+              </div>
+            </header>
+
+            <div id="analysis-detail-body" class="flex flex-col gap-gutter-md">
+              <div class="rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant">
+                Elige un análisis de la lista o pulsa "Analizar dispositivo" para ver hardware, batería, RAM/ZRAM, almacenamiento, procesos top, anuncios y sugerencias.
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 2: OPTIMIZADOR (Exact Stitch)
+           ===================================================================== -->
+      <section id="view-optimizer" data-view-panel="optimizer" hidden class="flex flex-col gap-gutter-lg">
+        <!-- Título de Sección + Resumen de Impacto -->
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Optimizador — Qué está frenando el teléfono</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              Lista priorizada por consumo de RAM, CPU y señales de publicidad. Toda acción es reversible desde el Historial.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <div class="px-3.5 py-2 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/50 shadow-sm flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">memory</span>
+              <span id="optimizer-ram-summary" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface tabular-nums">0 MB analizados</span>
+            </div>
+            <div class="px-3.5 py-2 rounded-md bg-success-container text-on-success-container flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">verified_user</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">Paquetes críticos protegidos</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tarjeta Superior de Sugerencias + Optimizar todo -->
+        <section class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+          <header class="flex flex-wrap items-center justify-between gap-gutter-md">
+            <div class="flex items-start gap-gutter-sm">
+              <div class="w-10 h-10 rounded-md bg-success-container text-success flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[22px]" aria-hidden="true">bolt</span>
+              </div>
+              <div>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Sugerencias de Optimización</h3>
+                <p id="optimizer-suggestions-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+                  Analizando recomendaciones seguras basadas en paquetes, RAM/CPU y anuncios…
+                </p>
+              </div>
+            </div>
+
+            <button id="btn-optimize-all" type="button" disabled class="inline-flex items-center gap-gutter-sm px-gutter-lg py-2.5 rounded-md bg-accent-emerald text-on-accent-emerald shadow-sm hover:opacity-90 font-label text-label-lg font-semibold transition-opacity duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">rocket_launch</span>
+              <span>Optimizar todo</span>
+            </button>
+          </header>
+
+          <div id="optimizer-batch-results" hidden class="rounded-md bg-light-surface-container-low p-gutter-md border border-light-outline-variant/40 flex flex-col gap-gutter-xs"></div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm" role="tablist" aria-label="Filtrar sugerencias">
+            <button type="button" role="tab" aria-selected="true" data-sug-filter="todas" class="px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm transition-colors duration-state-change">Todas</button>
+            <button type="button" role="tab" aria-selected="false" data-sug-filter="ads" class="px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Publicidad</button>
+            <button type="button" role="tab" aria-selected="false" data-sug-filter="bloatware" class="px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Bloatware</button>
+            <button type="button" role="tab" aria-selected="false" data-sug-filter="heavy_ram" class="px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Alto consumo</button>
+            <button type="button" role="tab" aria-selected="false" data-sug-filter="overlay" class="px-3 py-1 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Superposición</button>
+          </div>
+
+          <div id="optimizer-suggestions-list" class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+            <div class="col-span-1 sm:col-span-2 rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant">
+              Ejecuta un escaneo para generar recomendaciones de qué programas deshabilitar o desinstalar.
+            </div>
+          </div>
+        </section>
+
+        <!-- Barra de Filtros Rápidos -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-sm" role="tablist" aria-label="Filtrar aplicaciones">
+            <button type="button" role="tab" aria-selected="true" data-opt-filter="todas" class="px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm transition-colors duration-state-change">Todas</button>
+            <button type="button" role="tab" aria-selected="false" data-opt-filter="usuario" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Usuario</button>
+            <button type="button" role="tab" aria-selected="false" data-opt-filter="sistema" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Sistema</button>
+            <button type="button" role="tab" aria-selected="false" data-opt-filter="publicidad" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Publicidad</button>
+            <button type="button" role="tab" aria-selected="false" data-opt-filter="deshabilitadas" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Deshabilitadas</button>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <input id="search-apps" type="search" aria-label="Filtrar paquetes" placeholder="Filtrar paquete..." class="px-3 py-1.5 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/60 font-body text-body-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary" />
+            <span id="visible-count" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">0 procesos</span>
+          </div>
+        </div>
+
+        <!-- Tabla Priorizada de Apps y Procesos -->
+        <section class="bg-light-surface-container-lowest rounded-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-light-outline-variant/40 bg-light-surface-container-low/60">
+                  <th scope="col" class="py-3.5 px-gutter-lg font-label text-label-sm text-light-on-surface-variant">Aplicación / Paquete</th>
+                  <th scope="col" class="py-3.5 px-gutter-md font-label text-label-sm text-light-on-surface-variant">Categoría</th>
+                  <th scope="col" class="py-3.5 px-gutter-md font-label text-label-sm text-light-on-surface-variant">RAM / CPU</th>
+                  <th scope="col" class="py-3.5 px-gutter-md font-label text-label-sm text-light-on-surface-variant">Permisos / Señal</th>
+                  <th scope="col" class="py-3.5 px-gutter-lg font-label text-label-sm text-light-on-surface-variant text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="optimizer-rows" class="divide-y divide-light-outline-variant/30">
+                <tr>
+                  <td colspan="5" class="py-8 px-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant">
+                    Conecta un dispositivo y pulsa Re-escanear para analizar paquetes.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 3: ANUNCIOS (Exact Stitch)
+           ===================================================================== -->
+      <section id="view-ads" data-view-panel="ads" hidden class="flex flex-col gap-gutter-lg">
+        <!-- Encabezado de Módulo + Botón Vigilancia en Vivo -->
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Vigilante de Anuncios en Vivo</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              Análisis multi-señal con evidencia y nivel de confianza (Alta, Media, Baja) + modo vigilancia en vivo.
+            </p>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <button id="watch-toggle-btn" type="button" aria-pressed="false" class="inline-flex items-center gap-gutter-sm px-gutter-lg py-2.5 rounded-md bg-accent-emerald text-on-accent-emerald shadow-sm hover:opacity-90 transition-opacity duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">vital_signs</span>
+              <span id="watch-toggle-label" data-design-text-token="label-lg" class="font-label text-label-lg font-semibold">Iniciar vigilancia (ads --watch)</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Filtros de Confianza + Ajustes del sistema -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-sm" role="tablist" aria-label="Filtrar por nivel de confianza">
+            <button type="button" role="tab" aria-selected="true" data-conf-filter="todas" class="px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm transition-colors duration-state-change">Todas</button>
+            <button type="button" role="tab" aria-selected="false" data-conf-filter="alta" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Confianza Alta</button>
+            <button type="button" role="tab" aria-selected="false" data-conf-filter="media" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Confianza Media</button>
+            <button type="button" role="tab" aria-selected="false" data-conf-filter="baja" class="px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant/50 hover:bg-light-surface-container-low font-label text-label-sm transition-colors duration-state-change">Confianza Baja</button>
+          </div>
+          <div id="ads-system-pills" class="flex flex-wrap items-center gap-gutter-xs"></div>
+        </div>
+
+        <!-- Grid Principal: Fuentes Detectadas (7 cols) + Monitor en Vivo (5 cols) -->
+        <div class="grid grid-cols-12 gap-gutter-lg items-start">
+          <div id="ad-sources-list" class="col-span-12 lg:col-span-7 flex flex-col gap-gutter-md">
+            <article class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] text-body-sm text-light-on-surface-variant">
+              Sin hallazgos de publicidad registrados aún. Ejecuta un escaneo para investigar señales.
+            </article>
+          </div>
+
+          <!-- Columna Derecha: Stream en Vivo ads --watch -->
+          <aside class="col-span-12 lg:col-span-5 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <span id="watch-dot" class="inline-block w-2.5 h-2.5 rounded-full bg-light-outline shrink-0" aria-hidden="true"></span>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Eventos en vivo (ads --watch)</h3>
+              </div>
+              <span id="watch-status-pill" data-design-text-token="label-sm" class="font-label text-label-sm px-2.5 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant">Inactivo</span>
+            </header>
+
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+              Captura en tiempo real qué paquete abre una ventana emergente o notificación comercial (contenido personal sanitizado).
+            </p>
+
+            <div id="ads-watch-feed" class="rounded-md bg-sidebar-bottom text-light-on-primary p-gutter-md font-mono text-mono-sm flex flex-col gap-gutter-sm min-h-[180px] max-h-[340px] overflow-y-auto">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-light-on-primary/70">LISTO • ESPERANDO VIGILANCIA</span>
+                <span class="text-light-on-primary/80">Pulsa "Iniciar vigilancia (ads --watch)" para monitorear ventanas activas.</span>
+              </div>
+            </div>
+
+            <footer class="flex items-center justify-between gap-gutter-sm pt-1">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Privacidad: IMEI y correos ocultos</span>
+              <button id="btn-export-ads-json" type="button" class="px-3 py-1.5 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Exportar JSON</button>
+            </footer>
+          </aside>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 4: INSTALADOR APK (Exact Stitch)
+           ===================================================================== -->
+      <section id="view-installer" data-view-panel="installer" hidden class="flex flex-col gap-gutter-lg">
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Instalador de APKs y Repositorios</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              Arrastra un archivo .apk local o pega la URL de un repositorio/Release de GitHub para instalarlo con un clic (<code class="font-mono text-mono-sm">adb install</code>).
+            </p>
+          </div>
+        </section>
+
+        <div class="grid grid-cols-12 gap-gutter-lg items-start">
+          <!-- Columna Izquierda -->
+          <div class="col-span-12 lg:col-span-7 flex flex-col gap-gutter-lg">
+
+            <!-- Tarjeta 1: Drag & Drop APK Local -->
+            <article class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+              <header class="flex items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <div class="w-9 h-9 rounded-md bg-success-container text-success flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-[20px]" aria-hidden="true">upload_file</span>
+                  </div>
+                  <div>
+                    <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Archivo .apk local</h3>
+                    <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Desde tu carpeta de Linux Mint</p>
+                  </div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-light-surface-container-low text-light-on-surface-variant font-label text-label-sm">adb install -r</span>
+              </header>
+
+              <!-- Dropzone -->
+              <label id="apk-dropzone" for="apk-file-input" class="rounded-lg border-2 border-dashed border-light-outline-variant bg-light-surface-container-low/50 hover:border-light-primary hover:bg-light-surface-container-low transition-colors duration-state-change p-gutter-xl flex flex-col items-center justify-center text-center gap-gutter-sm cursor-pointer">
+                <div class="w-12 h-12 rounded-full bg-light-surface-container-lowest shadow-sm flex items-center justify-center text-light-primary">
+                  <span class="material-symbols-outlined text-[26px]" aria-hidden="true">apk_install</span>
+                </div>
+                <div>
+                  <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Arrastra y suelta tu archivo .apk aquí</p>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant mt-0.5">o haz clic para explorar en tu equipo</p>
+                </div>
+                <input id="apk-file-input" type="file" accept=".apk" class="sr-only" />
+              </label>
+
+              <!-- Paquete listo para instalar -->
+              <div class="rounded-md bg-light-surface-container-low p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="material-symbols-outlined text-[22px] text-light-primary" aria-hidden="true">android</span>
+                  <div>
+                    <p id="selected-apk-name" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Ningún archivo seleccionado</p>
+                    <p id="selected-apk-meta" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">Selecciona un paquete .apk para continuar</p>
+                  </div>
+                </div>
+                <button id="install-local-btn" type="button" disabled class="px-gutter-lg py-2.5 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-lg transition-colors duration-state-change">Instalar APK</button>
+              </div>
+            </article>
+
+            <!-- Tarjeta 2: GitHub Releases -->
+            <article class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+              <header class="flex items-center gap-gutter-sm">
+                <div class="w-9 h-9 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">code</span>
+                </div>
+                <div>
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Instalar desde GitHub Releases</h3>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Pega la URL del repositorio o release para descargar el .apk compatible</p>
+                </div>
+              </header>
+
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <input id="github-url-input" type="url" aria-label="URL de repositorio o Release de GitHub" placeholder="https://github.com/usuario/repo/releases/latest" class="flex-1 min-w-[260px] px-3.5 py-2.5 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/70 font-mono text-mono-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary focus:border-light-primary" />
+                <button id="fetch-gh-btn" type="button" class="px-gutter-md py-2.5 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-lg transition-colors duration-state-change">Buscar Release</button>
+              </div>
+
+              <!-- Release Detectado -->
+              <div class="rounded-md bg-light-surface-container-low/70 p-gutter-md border border-light-outline-variant/30 flex flex-wrap items-center justify-between gap-gutter-md">
+                <div class="flex flex-col gap-0.5">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span id="gh-release-title" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Sin release verificado</span>
+                    <span id="gh-release-badge" class="px-2 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">GitHub</span>
+                  </div>
+                  <code id="gh-release-meta" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant">Introduce una URL y pulsa "Buscar Release"</code>
+                </div>
+                <button id="install-gh-btn" type="button" disabled class="px-gutter-md py-2 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-sm transition-colors duration-state-change">Descargar e instalar</button>
+              </div>
+            </article>
+          </div>
+
+          <!-- Columna Derecha: Cola y Consola adb install -->
+          <aside class="col-span-12 lg:col-span-5 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex items-center justify-between gap-gutter-sm">
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Actividad de instalación</h3>
+              <span id="install-status-badge" class="px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">Listo</span>
+            </header>
+
+            <div id="install-recent-list" class="flex flex-col gap-gutter-sm">
+              <div class="rounded-md bg-light-surface-container-low p-gutter-md text-body-sm text-light-on-surface-variant">
+                Las instalaciones realizadas en esta sesión aparecerán aquí.
+              </div>
+            </div>
+
+            <!-- Salida de consola adb install -->
+            <div class="rounded-md bg-sidebar-bottom text-light-on-primary p-gutter-md font-mono text-mono-sm flex flex-col gap-1">
+              <p id="adb-cmd-line" class="text-accent-emerald">$ adb install -r &lt;paquete.apk&gt;</p>
+              <p id="adb-out-line1" class="text-light-on-primary/85">Esperando paquete para instalar…</p>
+              <p id="adb-out-line2" class="text-light-on-primary">Toda instalación se registra en logs/operations.jsonl</p>
+            </div>
+
+            <footer class="flex items-center justify-between gap-gutter-sm pt-1">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Toda instalación se registra para rollback</span>
+              <button id="btn-install-go-history" type="button" class="px-3 py-1.5 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Ver Historial</button>
+            </footer>
+          </aside>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 5: HISTORIAL (Exact Stitch)
+           ===================================================================== -->
+      <section id="view-history" data-view-panel="history" hidden class="flex flex-col gap-gutter-lg">
+        <!-- Título de Sección y Estado de Auditoría -->
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Bitácora de Cambios y Rollback</h2>
+            <p data-design-text-token="body-md" class="font-body font-normal text-body-md text-light-on-surface-variant">
+              Cada operación queda registrada en <code class="font-mono text-mono-sm">logs/operations.jsonl</code> con su comando exacto de reversión.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-container text-on-success-container">
+              <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Sanitización activa • IMEI/correos ocultos</span>
+            </span>
+          </div>
+        </section>
+
+        <!-- Filtros Rápidos -->
+        <section aria-label="Filtros de bitácora" class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-wrap items-center gap-gutter-sm" id="filter-pills">
+            <button type="button" data-history-filter="all" class="filter-pill px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm transition-colors duration-state-change">Todas</button>
+            <button type="button" data-history-filter="reversible" class="filter-pill px-3.5 py-1.5 rounded-full bg-light-surface-container-low text-light-on-surface-variant hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Reversibles</button>
+            <button type="button" data-history-filter="failed" class="filter-pill px-3.5 py-1.5 rounded-full bg-light-surface-container-low text-light-on-surface-variant hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Bloqueadas / Error</button>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <input id="history-search" type="search" aria-label="Buscar en bitácora" placeholder="Buscar en bitácora..." class="px-3 py-1.5 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/60 font-body text-body-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary" />
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">
+              Mostrando <span id="history-visible-count">0</span> operaciones
+            </p>
+          </div>
+        </section>
+
+        <!-- Grid Principal: Lista de Operaciones (7 cols) + Inspector de Rollback (5 cols) -->
+        <div class="grid grid-cols-12 gap-gutter-lg items-start">
+          <!-- Columna Izquierda: Tabla de Bitácora -->
+          <section class="col-span-12 lg:col-span-7 bg-light-surface-container-lowest rounded-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-light-outline-variant/40 bg-light-surface-container-low/60">
+                    <th class="py-3 px-3 font-label text-label-sm text-light-on-surface-variant">Hora</th>
+                    <th class="py-3 px-3 font-label text-label-sm text-light-on-surface-variant">Operación</th>
+                    <th class="py-3 px-3 font-label text-label-sm text-light-on-surface-variant">Paquete / App</th>
+                    <th class="py-3 px-3 font-label text-label-sm text-light-on-surface-variant text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody id="operations-tbody" class="divide-y divide-light-outline-variant/30">
+                  <tr>
+                    <td colspan="4" class="py-8 px-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant">Cargando bitácora…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Columna Derecha: Inspector de Operación y Comando de Rollback -->
+          <aside class="col-span-12 lg:col-span-5 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex items-start justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <div class="w-9 h-9 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">manage_history</span>
+                </div>
+                <div>
+                  <h3 id="detail-title" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Selecciona una operación</h3>
+                  <p id="detail-subtitle" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">Bitácora local auditada</p>
+                </div>
+              </div>
+              <span id="detail-badge" class="px-2.5 py-1 rounded-full bg-light-surface-container text-light-on-surface-variant font-label text-label-sm">—</span>
+            </header>
+
+            <div class="flex flex-col gap-1.5">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Comando ejecutado</span>
+              <div class="rounded-md bg-light-surface-container-low px-3 py-2.5 border border-light-outline-variant/40">
+                <code id="detail-exec-cmd" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface break-all">—</code>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Comando de reversión (Rollback)</span>
+              <div class="rounded-md bg-sidebar-bottom text-light-on-primary p-gutter-md font-mono text-mono-sm flex flex-col gap-gutter-sm">
+                <p id="detail-rollback-cmd" class="text-accent-emerald break-all">Sin comando de reversión</p>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Registro sanitizado (operations.jsonl)</span>
+              <pre id="detail-jsonl" class="rounded-md bg-light-surface-container-low p-3 font-mono text-mono-sm text-light-on-surface-variant whitespace-pre-wrap break-all border border-light-outline-variant/30">{}</pre>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm pt-1">
+              <button id="copy-rollback-btn" type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">content_copy</span>
+                <span>Copiar comando</span>
+              </button>
+
+              <button id="inspector-rollback-btn" disabled data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-2.5 rounded-md bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">undo</span>
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">Ejecutar Rollback</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 6: TERMINAL IA (Exact Stitch Cockpit + Real xterm.js PTY)
+           ===================================================================== -->
+      <section id="view-terminal" data-view-panel="terminal" hidden class="flex flex-col gap-gutter-lg">
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Terminal IA Integrada</h2>
+            <p data-design-text-token="body-md" class="font-body font-normal text-body-md text-light-on-surface-variant">
+              Abre pestañas de Bash o agentes de IA directamente sobre tu entorno con <code class="font-mono text-mono-sm">ANDROID_SERIAL</code> heredado.
+            </p>
+          </div>
+        </section>
+
+        <!-- Cockpit de Terminal Multi-pestaña -->
+        <section class="rounded-lg bg-sidebar-bottom text-light-on-primary border border-light-outline/30 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.12)] overflow-hidden flex flex-col">
+          <!-- Barra Superior de Pestañas y Lanzadores -->
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm px-gutter-md py-2.5 bg-sidebar-bottom border-b border-light-on-primary/15">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <!-- Sesiones activas -->
+              <div class="flex items-center gap-1.5" id="session-tabs"></div>
+
+              <!-- Lanzadores de nuevas sesiones -->
+              <div id="terminal-presets-bar" class="flex flex-wrap items-center gap-1.5 pl-2 border-l border-light-on-primary/15">
+                <button type="button" data-launch="bash" class="launch-btn px-2.5 py-1.5 rounded-md bg-light-on-primary/10 text-light-on-primary/90 hover:bg-light-on-primary/20 font-label text-label-sm transition-colors duration-state-change">+ Bash</button>
+                <button type="button" data-launch="opencode" class="launch-btn px-2.5 py-1.5 rounded-md bg-light-on-primary/10 text-light-on-primary/90 hover:bg-light-on-primary/20 font-label text-label-sm transition-colors duration-state-change">+ Opencode</button>
+                <button type="button" data-launch="codex" class="launch-btn px-2.5 py-1.5 rounded-md bg-light-on-primary/10 text-light-on-primary/90 hover:bg-light-on-primary/20 font-label text-label-sm transition-colors duration-state-change">+ Codex</button>
+                <button type="button" data-launch="claude" class="launch-btn px-2.5 py-1.5 rounded-md bg-light-on-primary/10 text-light-on-primary/90 hover:bg-light-on-primary/20 font-label text-label-sm transition-colors duration-state-change">+ Claude</button>
+                <button type="button" data-launch="agy" class="launch-btn px-2.5 py-1.5 rounded-md bg-light-on-primary/10 text-light-on-primary/90 hover:bg-light-on-primary/20 font-label text-label-sm transition-colors duration-state-change">+ agy</button>
+              </div>
+            </div>
+
+            <!-- Serial Sanitizado -->
+            <span id="terminal-serial-pill" class="px-3 py-1 rounded-full bg-light-on-primary/10 border border-light-on-primary/20 font-mono text-mono-sm text-light-on-primary-container tabular-nums">
+              ANDROID_SERIAL=—
+            </span>
+          </div>
+
+          <!-- Contenedor Real xterm.js PTY -->
+          <div id="terminal-viewport" class="p-gutter-md min-h-[440px] h-[520px] bg-sidebar-bottom font-mono"></div>
+        </section>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 7: AJUSTES (Exact Stitch)
+           ===================================================================== -->
+      <section id="view-settings" data-view-panel="settings" hidden class="flex flex-col gap-gutter-lg">
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Ajustes de SaludMovil</h2>
+            <p data-design-text-token="body-md" class="font-body font-normal text-body-md text-light-on-surface-variant">
+              Configura la conexión ADB, la sanitización de privacidad y las preferencias del motor <code class="font-mono text-mono-sm">redmi-ai</code>.
+            </p>
+          </div>
+
+          <button id="save-settings-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-2.5 rounded-md bg-light-primary text-light-on-primary shadow-sm hover:bg-light-primary-container transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Guardar cambios</span>
+          </button>
+        </section>
+
+        <div class="grid grid-cols-12 gap-gutter-lg items-start">
+          <!-- Tarjeta 1: Conexión ADB y Motor -->
+          <article class="col-span-12 lg:col-span-6 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex items-center gap-gutter-sm">
+              <div class="w-9 h-9 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">usb</span>
+              </div>
+              <div>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Conexión ADB y Motor</h3>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Entorno Linux Mint y enlace USB / Wi-Fi</p>
+              </div>
+            </header>
+
+            <div class="flex flex-col gap-gutter-md">
+              <div class="flex flex-col gap-1.5">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Servidor local (Loopback exclusivo)</span>
+                <input type="text" readonly value="127.0.0.1" aria-label="Host local" class="px-3.5 py-2 rounded-md bg-light-surface-container-low border border-light-outline-variant/60 font-mono text-mono-sm text-light-on-surface focus:outline-none" />
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">ADB por Wi-Fi (puerto 5555)</span>
+                <div class="flex flex-wrap items-center gap-gutter-sm">
+                  <button id="btn-settings-wifi" type="button" class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Activar adb tcpip 5555</button>
+                  <button id="btn-settings-scrcpy" type="button" class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Lanzar scrcpy</button>
+                </div>
+              </div>
+
+              <label class="flex flex-col gap-1.5">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Intervalo de monitoreo en tiempo real</span>
+                <select id="setting-interval-select" class="px-3.5 py-2 rounded-md bg-light-surface-container-low border border-light-outline-variant/60 font-body font-normal text-body-md text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary">
+                  <option value="1">Cada 1 segundo (Alta frecuencia)</option>
+                  <option value="3" selected>Cada 3 segundos (Recomendado)</option>
+                  <option value="4">Cada 4 segundos (Estándar)</option>
+                  <option value="5">Cada 5 segundos (Ahorro de batería)</option>
+                  <option value="10">Cada 10 segundos (Bajo consumo)</option>
+                </select>
+              </label>
+            </div>
+          </article>
+
+          <!-- Tarjeta 2: Privacidad y Seguridad -->
+          <article class="col-span-12 lg:col-span-6 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-col gap-gutter-md">
+            <header class="flex items-center gap-gutter-sm">
+              <div class="w-9 h-9 rounded-md bg-success-container text-success flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">verified_user</span>
+              </div>
+              <div>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Privacidad y Seguridad</h3>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Protección de datos y paquetes críticos</p>
+              </div>
+            </header>
+
+            <div class="flex flex-col divide-y divide-light-outline-variant/30">
+              <div class="py-3 flex items-center justify-between gap-gutter-md">
+                <div>
+                  <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Sanitización de privacidad</p>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Oculta correos, IMEI y serial completo por defecto</p>
+                </div>
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">lock</span>
+                  <span>Activo</span>
+                </span>
+              </div>
+
+              <div class="py-3 flex items-center justify-between gap-gutter-md">
+                <div>
+                  <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Confirmación Human-in-the-Loop</p>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Modal obligatorio antes de modificar apps o permisos</p>
+                </div>
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">lock</span>
+                  <span>Obligatorio</span>
+                </span>
+              </div>
+
+              <div class="py-3 flex items-center justify-between gap-gutter-md">
+                <div>
+                  <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Apariencia visual</p>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Claro Stitch por defecto o modo oscuro</p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" data-theme-choice="light" class="px-2.5 py-1 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm">Claro</button>
+                  <button type="button" data-theme-choice="dark" class="px-2.5 py-1 rounded-md bg-light-surface-container-low text-light-on-surface font-label text-label-sm">Oscuro</button>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Tarjeta 3: Terminal IA y Bitácora (Ancho completo) -->
+          <article class="col-span-12 bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-[0_8px_24px_-4px_rgba(11,28,48,0.06)] flex flex-wrap items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-sm">
+              <div class="w-9 h-9 rounded-md bg-light-surface-container-low text-light-primary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">folder_open</span>
+              </div>
+              <div>
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Bitácora de auditoría y Terminal IA</h3>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+                  Archivo activo: <code class="font-mono text-mono-sm">logs/operations.jsonl</code>
+                </p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <button id="btn-settings-open-history" type="button" class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change">Abrir Bitácora</button>
+              <button id="clear-cache-btn" type="button" class="px-gutter-md py-2 rounded-md bg-light-error-container text-light-on-error-container hover:opacity-90 font-label text-label-sm transition-opacity duration-state-change">Reiniciar preferencias locales</button>
+            </div>
+          </article>
+        </div>
+
+        <div id="save-toast" hidden role="status" class="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-md bg-sidebar-bottom text-light-on-primary shadow-lg font-label text-label-sm flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px] text-accent-emerald" aria-hidden="true">check_circle</span>
+          <span id="save-toast-text">Preferencias guardadas en SaludMovil.</span>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Native Confirmation Dialog (Exact Stitch #safety-modal card styling) -->
+  <dialog id="confirm-dialog" class="p-0 bg-transparent border-0 max-w-md w-full" aria-labelledby="modal-title">
+    <form method="dialog" class="w-full bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/50 shadow-xl flex flex-col gap-gutter-md">
+      <div class="flex items-start gap-gutter-sm">
+        <div class="w-10 h-10 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">shield</span>
+        </div>
+        <div>
+          <h3 id="modal-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Confirmación Segura</h3>
+          <p id="modal-subtitle" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Acción reversible registrada en logs/operations.jsonl</p>
+        </div>
+      </div>
+
+      <div class="rounded-md bg-light-surface-container-low p-gutter-md flex flex-col gap-1.5">
+        <p id="modal-change" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface font-medium"></p>
+        <p id="modal-risk" data-design-text-token="body-sm" class="font-body text-body-sm text-on-warning-container"></p>
+        <code id="modal-command" class="mt-1 block p-2 rounded-sm bg-light-surface-container text-light-on-surface font-mono text-mono-sm break-all"></code>
+        <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant mt-1">Comando de reversión automático:</p>
+        <code id="modal-rollback" class="block p-2 rounded-sm bg-sidebar-bottom text-light-on-primary font-mono text-mono-sm break-all"></code>
+      </div>
+
+      <div id="modal-reinforced-wrap" hidden class="flex flex-col gap-1.5">
+        <label for="modal-reinforced-input" class="font-label text-label-sm text-light-error">
+          Escribe <strong>DESINSTALAR</strong> para confirmar esta acción:
+        </label>
+        <input id="modal-reinforced-input" type="text" autocomplete="off" class="px-3 py-2 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/70 font-mono text-mono-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary" />
+      </div>
+
+      <div class="flex items-center justify-end gap-gutter-sm pt-1">
+        <button id="modal-cancel" type="button" autofocus class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-lg transition-colors duration-state-change">Cancelar</button>
+        <button id="modal-confirm" type="button" class="px-gutter-lg py-2 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-lg transition-colors duration-state-change">Confirmar acción</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Batch Confirmation Dialog for "Optimizar todo" -->
+  <dialog id="batch-confirm-dialog" class="p-0 bg-transparent border-0 max-w-lg w-full" aria-labelledby="batch-modal-title">
+    <form method="dialog" class="w-full bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/50 shadow-xl flex flex-col gap-gutter-md">
+      <div class="flex items-start justify-between gap-gutter-sm">
+        <div class="flex items-start gap-gutter-sm">
+          <div class="w-10 h-10 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">shield</span>
+          </div>
+          <div>
+            <h3 id="batch-modal-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Confirmar Optimización en Lote</h3>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Desmarca cualquier acción que no quieras aplicar. Cada cambio es reversible desde Historial.</p>
+          </div>
+        </div>
+        <span id="batch-selected-count" class="px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm tabular-nums">0 seleccionadas</span>
+      </div>
+
+      <div id="batch-checklist" class="max-h-[320px] overflow-y-auto flex flex-col gap-gutter-sm rounded-md bg-light-surface-container-low p-gutter-md"></div>
+
+      <div id="batch-warning" hidden class="rounded-md bg-warning-container text-on-warning-container p-gutter-md font-body text-body-sm"></div>
+
+      <div id="batch-reinforced-wrap" hidden class="flex flex-col gap-1.5">
+        <label for="batch-reinforced-input" class="font-label text-label-sm text-light-error">
+          Incluye desinstalación de app de sistema. Escribe <strong>DESINSTALAR</strong> para confirmar:
+        </label>
+        <input id="batch-reinforced-input" type="text" autocomplete="off" class="px-3 py-2 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/70 font-mono text-mono-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary" />
+      </div>
+
+      <div class="flex items-center justify-end gap-gutter-sm pt-1">
+        <button id="batch-cancel" type="button" autofocus class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-lg transition-colors duration-state-change">Cancelar</button>
+        <button id="batch-confirm" type="button" class="px-gutter-lg py-2 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-lg transition-colors duration-state-change">Ejecutar seleccionadas</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Global Toast Banner -->
+  <div id="app-toast" hidden role="status" class="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-md bg-sidebar-bottom text-light-on-primary shadow-lg font-label text-label-sm flex items-center gap-2">
+    <span class="material-symbols-outlined text-[18px] text-accent-emerald" aria-hidden="true">info</span>
+    <span id="app-toast-text"></span>
+  </div>
+
+  <script src="/static/vendor/xterm.js"></script>
+  <script src="/static/vendor/addon-fit.js"></script>
+  <script src="/static/terminal.js"></script>
+  <script src="/static/app.js"></script>
+</body>
 </html>

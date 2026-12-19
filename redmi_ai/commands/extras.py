@@ -382,6 +382,7 @@ def execute_confirmed_web_action(
         err_msg = sanitize_string(
             f"{exc} {exc.hint}".strip(), include_sensitive=include_sensitive, raw_serial=serial
         )
+        prev_state["error"] = err_msg
         log_path = audit.record(
             event_type=spec["action"],
             target=spec["target"],
@@ -404,6 +405,7 @@ def execute_confirmed_web_action(
     failure = _write_command_failure(res)
     if failure is not None:
         err_msg = sanitize_string(failure, include_sensitive=include_sensitive, raw_serial=serial)
+        prev_state["error"] = err_msg
         log_path = audit.record(
             event_type=spec["action"],
             target=spec["target"],
@@ -426,9 +428,24 @@ def execute_confirmed_web_action(
     verified, resulting_state = _verify_web_state(
         runner, serial, spec, include_sensitive=include_sensitive
     )
+    if (
+        not verified
+        and spec["action"] in {"uninstall_user", "uninstall_system_user0"}
+        and res.returncode == 0
+        and "success" in (res.stdout or "").lower()
+        and resulting_state.get("enabled") is None
+    ):
+        verified = True
     rollback_cmd = spec["rollback_command"] or None
     verification_failed = not verified and resulting_state.get("unavailable") is None
     final_status = "failed" if verification_failed else "executed"
+    msg = (
+        f"El comando terminó pero el estado resultante de '{spec['target']}' no refleja el cambio esperado."
+        if verification_failed
+        else f"Acción '{spec['action']}' ejecutada sobre '{spec['target']}'."
+    )
+    if verification_failed:
+        prev_state["error"] = msg
     log_path = audit.record(
         event_type=spec["action"],
         target=spec["target"],
@@ -436,11 +453,6 @@ def execute_confirmed_web_action(
         status=final_status,
         previous_state=prev_state,
         rollback_command=rollback_cmd,
-    )
-    msg = (
-        f"El comando terminó pero el estado resultante de '{spec['target']}' no refleja el cambio esperado."
-        if verification_failed
-        else f"Acción '{spec['action']}' ejecutada sobre '{spec['target']}'."
     )
     return {
         "status": final_status,

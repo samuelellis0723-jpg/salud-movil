@@ -24,6 +24,12 @@ from redmi_ai.android.telemetry import (
     collect_live_telemetry,
     open_hyperos_memory_extension,
 )
+from redmi_ai.commands.analyses import (
+    delete_saved_analysis,
+    list_saved_analyses,
+    load_saved_analysis,
+    run_and_save_analysis,
+)
 from redmi_ai.commands.extras import (
     build_optimizer_snapshot,
     execute_confirmed_web_action,
@@ -39,6 +45,12 @@ from redmi_ai.commands.inspection import (
     run_full_inspection,
     sanitize_payload,
     sanitize_string,
+)
+from redmi_ai.commands.live_monitor import collect_live_monitor
+from redmi_ai.commands.optimization import (
+    build_optimization_suggestions,
+    collect_optimization_suggestions,
+    execute_batch_web_actions,
 )
 from redmi_ai.security.audit import AuditLogger
 from redmi_ai.security.sanitizer import sanitize_serial
@@ -86,6 +98,7 @@ class SaludMovilServer:
         port: int = 8765,
         token: str | None = None,
         logs_dir: Path = Path("logs"),
+        reports_dir: Path = Path("reports"),
         include_sensitive: bool = False,
         telemetry_interval: float = 4.0,
         cwd: Path | None = None,
@@ -99,6 +112,7 @@ class SaludMovilServer:
         self.token = token or secrets.token_urlsafe(32)
         self.runner: AdbRunner = runner or SubprocessAdbRunner()
         self.logs_dir = Path(logs_dir)
+        self.reports_dir = Path(reports_dir)
         self.audit = AuditLogger(self.logs_dir)
         self.include_sensitive = include_sensitive
         self.telemetry_interval = max(0.05, float(telemetry_interval))
@@ -355,7 +369,7 @@ class SaludMovilServer:
             if not self._check_token(req_token):
                 await self._send_json(writer, 401, {"error": "Token de sesión inválido o ausente."})
                 return
-            if method == "POST":
+            if method in {"POST", "DELETE"}:
                 origin = headers.get("origin")
                 if origin and origin not in self._allowed_origins():
                     await self._send_json(writer, 403, {"error": "Origen no permitido (CSRF bloqueado)."})
@@ -444,6 +458,9 @@ class SaludMovilServer:
                     include_sensitive=self.include_sensitive,
                     inspection_data=inspection,
                 )
+                suggestions = build_optimization_suggestions(
+                    inspection, optimizer_data=optimizer
+                )
                 await self._send_json(
                     writer,
                     200,
@@ -452,9 +469,102 @@ class SaludMovilServer:
                         "inspection": inspection,
                         "telemetry": safe_telemetry,
                         "optimizer": optimizer,
+                        "suggestions": suggestions,
                     },
                 )
                 return
+
+            if path == "/api/optimizer/suggestions" and method == "GET":
+                req_serial = (query.get("serial") or [None])[0]
+                target_ref = device_id or req_serial
+                serial, resolved_id = await asyncio.to_thread(
+                    self._resolve_target_serial, target_ref
+                )
+                data = await asyncio.to_thread(
+                    collect_optimization_suggestions,
+                    self.runner,
+                    serial,
+                    include_sensitive=self.include_sensitive,
+                )
+                data["device_id"] = resolved_id
+                await self._send_json(writer, 200, data)
+                return
+
+            if path == "/api/live-monitor" and method == "GET":
+                req_serial = (query.get("serial") or [None])[0]
+                target_ref = device_id or req_serial
+                raw_limit = (query.get("limit") or ["100"])[0]
+                try:
+                    limit_val = int(raw_limit)
+                except ValueError:
+                    raise ValueError(f"limit inválido: {raw_limit!r}")
+                serial, resolved_id = await asyncio.to_thread(
+                    self._resolve_target_serial, target_ref
+                )
+                data = await asyncio.to_thread(
+                    collect_live_monitor,
+                    self.runner,
+                    serial,
+                    limit=limit_val,
+                    include_sensitive=self.include_sensitive,
+                )
+                data["device_id"] = resolved_id
+                await self._send_json(writer, 200, data)
+                return
+
+            if path == "/api/actions/batch" and method == "POST":
+                serial, resolved_id = await asyncio.to_thread(self._resolve_target_serial, device_id)
+                res = await asyncio.to_thread(
+                    execute_batch_web_actions,
+                    self.runner,
+                    serial,
+                    payload.get("actions") or [],
+                    confirmed=bool(payload.get("confirmed") is True),
+                    audit=self.audit,
+                    include_sensitive=self.include_sensitive,
+                )
+                res["device_id"] = resolved_id
+                await self._send_json(writer, 200, res)
+                return
+
+            if path == "/api/analyses/run" and method == "POST":
+                serial, resolved_id = await asyncio.to_thread(self._resolve_target_serial, device_id)
+                record = await asyncio.to_thread(
+                    run_and_save_analysis,
+                    self.runner,
+                    serial,
+                    reports_dir=self.reports_dir,
+                    include_sensitive=self.include_sensitive,
+                )
+                record["device_id"] = resolved_id
+                await self._send_json(writer, 200, {"analysis": record})
+                return
+
+            if path == "/api/analyses" and method == "GET":
+                analyses = await asyncio.to_thread(list_saved_analyses, self.reports_dir)
+                await self._send_json(writer, 200, {"analyses": analyses})
+                return
+
+            if path.startswith("/api/analyses/"):
+                analysis_id = path[len("/api/analyses/"):]
+                if method == "GET":
+                    record = await asyncio.to_thread(
+                        load_saved_analysis, self.reports_dir, analysis_id
+                    )
+                    if record is None:
+                        await self._send_json(writer, 404, {"error": "Análisis no encontrado."})
+                        return
+                    await self._send_json(writer, 200, {"analysis": record})
+                    return
+                if method == "DELETE":
+                    deleted = await asyncio.to_thread(
+                        delete_saved_analysis, self.reports_dir, analysis_id
+                    )
+                    if not deleted:
+                        await self._send_json(writer, 404, {"error": "Análisis no encontrado."})
+                        return
+                    await self._send_json(writer, 200, {"deleted": True, "id": analysis_id})
+                    return
 
             if path == "/api/telemetry" and method == "GET":
                 serial, resolved_id = await asyncio.to_thread(self._resolve_target_serial, device_id)

@@ -119,6 +119,63 @@ class TestCliUiAndAlias(unittest.TestCase):
         self.assertTrue(os.access(launch_sh, os.X_OK))
         self.assertTrue(os.access(install_sh, os.X_OK))
 
+    def test_launch_script_reuses_live_server_and_invokes_xdg_open(self) -> None:
+        import os
+        import subprocess
+        import time
+        from redmi_ai.cli import _write_session_file
+        from redmi_ai.web.server import SaludMovilServer
+
+        async def scenario() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                cache_home = tmp_path / "cache"
+                bin_dir = tmp_path / "bin"
+                bin_dir.mkdir(parents=True)
+                opened_log = tmp_path / "opened_url.txt"
+                stub_xdg = bin_dir / "xdg-open"
+                stub_xdg.write_text(
+                    f"#!/usr/bin/env bash\nprintf '%s' \"$1\" > {str(opened_log)!r}\n",
+                    encoding="utf-8",
+                )
+                os.chmod(stub_xdg, 0o755)
+
+                srv = SaludMovilServer(
+                    port=0,
+                    token="launch-test-tok",
+                    logs_dir=tmp_path / "logs",
+                    reports_dir=tmp_path / "reports",
+                )
+                await srv.start()
+                try:
+                    session_path = cache_home / "saludmovil" / "session.json"
+                    _write_session_file(
+                        session_path, pid=os.getpid(), port=srv.port, url=srv.url
+                    )
+                    future = time.time() + 60.0
+                    os.utime(session_path, (future, future))
+
+                    env = os.environ.copy()
+                    env["XDG_CACHE_HOME"] = str(cache_home)
+                    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+
+                    launch_sh = Path(__file__).resolve().parent.parent / "scripts" / "launch-saludmovil.sh"
+                    proc = await asyncio.to_thread(
+                        subprocess.run,
+                        ["bash", str(launch_sh)],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertTrue(opened_log.is_file())
+                    self.assertEqual(opened_log.read_text(encoding="utf-8"), srv.url)
+                finally:
+                    await srv.stop()
+
+        asyncio.run(scenario())
+
 
 if __name__ == "__main__":
     unittest.main()

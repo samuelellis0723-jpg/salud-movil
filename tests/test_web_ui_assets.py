@@ -39,6 +39,8 @@ class TestWebUiAssets(unittest.TestCase):
             _STATIC_DIR / "vendor" / "xterm.js",
             _STATIC_DIR / "vendor" / "xterm.css",
             _STATIC_DIR / "vendor" / "addon-fit.js",
+            _STATIC_DIR / "vendor" / "fonts.css",
+            _STATIC_DIR / "vendor" / "material-symbols-outlined.woff2",
         ]
         for path in required:
             self.assertTrue(path.is_file(), f"Missing static asset: {path}")
@@ -53,6 +55,8 @@ class TestWebUiAssets(unittest.TestCase):
         self.assertNotIn("fonts.googleapis.com", html.lower())
         for view_id in (
             "view-dashboard",
+            "view-analyses",
+            "view-live-monitor",
             "view-optimizer",
             "view-ads",
             "view-installer",
@@ -61,12 +65,45 @@ class TestWebUiAssets(unittest.TestCase):
             "view-settings",
         ):
             self.assertIn(f'id="{view_id}"', html)
-        for arc_id in ("gauge-ram-arc", "gauge-zram-arc", "gauge-cpu-arc"):
+        self.assertIn('data-view="live-monitor"', html)
+        self.assertIn('id="btn-lm-pause-toggle"', html)
+        self.assertIn('id="lm-interval-select"', html)
+        self.assertIn('id="lm-rows"', html)
+        self.assertIn('id="btn-optimize-all"', html)
+        self.assertIn('id="btn-run-analysis"', html)
+        self.assertIn('<dialog id="batch-confirm-dialog"', html)
+        for arc_id in ("gauge-ram-arc", "gauge-cpu-arc"):
             self.assertIn(f'id="{arc_id}"', html)
+        self.assertIn("from-sidebar-top", html)
+        self.assertIn("to-sidebar-bottom", html)
+
+        styles_css = (_STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+        fonts_css = (_STATIC_DIR / "vendor" / "fonts.css").read_text(encoding="utf-8")
+        for asset_name, text in (
+            ("index.html", html),
+            ("styles.css", styles_css),
+            ("vendor/fonts.css", fonts_css),
+        ):
+            low = text.lower()
+            self.assertNotIn("cdn.tailwindcss.com", low, asset_name)
+            self.assertNotIn("fonts.googleapis.com", low, asset_name)
+            self.assertNotIn("fonts.gstatic.com", low, asset_name)
 
         for js_name in ("app.js", "terminal.js"):
             js_text = (_STATIC_DIR / js_name).read_text(encoding="utf-8")
             self.assertNotIn(".innerHTML", js_text, f"Unsafe innerHTML sink in {js_name}")
+
+        term_js = (_STATIC_DIR / "terminal.js").read_text(encoding="utf-8")
+        self.assertIn('type: "spawn"', term_js)
+        self.assertIn('"spawned"', term_js)
+        self.assertIn('"closed"', term_js)
+        self.assertNotIn('type: "start"', term_js)
+
+        app_js = (_STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn("uninstall_system_user0", app_js)
+        self.assertIn("revoke_overlay", app_js)
+        self.assertIn("focus_transition", app_js)
+        self.assertIn("package: target", app_js)
 
     def test_server_serves_index_and_vendored_xterm_with_csp(self) -> None:
         def _get(url: str) -> tuple[int, dict[str, str], str]:
@@ -98,6 +135,16 @@ class TestWebUiAssets(unittest.TestCase):
                     code_js, _, xterm_body = await asyncio.to_thread(_get, f"{base}/static/vendor/xterm.js")
                     self.assertEqual(code_js, 200)
                     self.assertGreater(len(xterm_body), 10000)
+
+                    code_css, _, css_body = await asyncio.to_thread(_get, f"{base}/static/styles.css")
+                    self.assertEqual(code_css, 200)
+                    self.assertIn("bg-light-surface-container-lowest", css_body)
+
+                    code_font, font_headers, _ = await asyncio.to_thread(
+                        _get, f"{base}/static/vendor/material-symbols-outlined.woff2"
+                    )
+                    self.assertEqual(code_font, 200)
+                    self.assertEqual(font_headers.get("Content-Type"), "font/woff2")
                 finally:
                     await srv.stop()
 
