@@ -63,8 +63,13 @@ class TestWebUiAssets(unittest.TestCase):
             "view-history",
             "view-terminal",
             "view-settings",
+            "view-os-flasher",
         ):
             self.assertIn(f'id="{view_id}"', html)
+        self.assertIn('id="usb-assistant-banner"', html)
+        self.assertIn('id="expert-mode-toggle"', html)
+        self.assertIn('id="nav-os-flasher"', html)
+        self.assertIn('<dialog id="os-codename-dialog"', html)
         self.assertIn('data-view="live-monitor"', html)
         self.assertIn('id="btn-lm-pause-toggle"', html)
         self.assertIn('id="lm-interval-select"', html)

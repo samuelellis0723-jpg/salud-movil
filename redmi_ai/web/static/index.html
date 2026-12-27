@@ -71,6 +71,10 @@
             <span class="material-symbols-outlined text-[20px]" aria-hidden="true">terminal</span>
             <span data-design-text-token="label-lg" class="font-label text-label-lg">Terminal IA</span>
           </button>
+          <button id="nav-os-flasher" type="button" data-view="os-flasher" hidden class="nav-link w-full text-left flex items-center gap-gutter-sm px-3 py-2.5 rounded-md text-light-on-primary/80 hover:bg-light-on-primary/10 hover:text-light-on-primary transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">bolt</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Cambio de OS</span>
+          </button>
         </nav>
       </div>
 
@@ -93,10 +97,11 @@
           <div class="flex flex-col gap-1">
             <div class="flex items-center gap-gutter-sm">
               <h1 id="header-device-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">Esperando dispositivo…</h1>
-              <div class="relative inline-flex items-center">
+              <div class="relative inline-flex items-center gap-1.5">
                 <select id="device-select" aria-label="Cambiar dispositivo conectado" class="px-2.5 py-1 rounded-full bg-light-surface-container-low text-light-on-surface-variant border border-light-outline-variant/40 font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change focus:outline-none focus:ring-2 focus:ring-light-primary">
                   <option value="">Sin dispositivos ADB</option>
                 </select>
+                <span id="header-transport-badge" hidden class="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">USB</span>
               </div>
             </div>
             <div class="flex items-center gap-gutter-sm">
@@ -124,6 +129,26 @@
           </div>
         </div>
       </header>
+
+      <!-- Banner adaptativo: Asistente USB (3 pasos por marca) o Ficha Fastboot -->
+      <section id="usb-assistant-banner" hidden class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-warning/40 shadow-sm flex flex-col gap-gutter-sm">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">usb</span>
+            </div>
+            <div>
+              <h2 id="usb-assistant-title" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Dispositivo USB detectado</h2>
+              <p id="usb-assistant-subtitle" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant"></p>
+            </div>
+          </div>
+          <span id="usb-assistant-badge" class="px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">Sin ADB</span>
+        </div>
+        <ol id="usb-assistant-steps" class="list-decimal list-inside flex flex-col gap-1 font-body text-body-sm text-light-on-surface pl-1"></ol>
+        <p id="usb-assistant-udev-hint" class="font-mono text-mono-sm text-light-on-surface-variant">
+          Si Linux Mint no otorga permisos USB, ejecuta una vez: ./scripts/install-android-udev.sh
+        </p>
+      </section>
 
       <!-- =====================================================================
            VISTA 1: DASHBOARD (Exact Stitch 7 cols / 5 cols)
@@ -1148,6 +1173,16 @@
 
               <div class="py-3 flex items-center justify-between gap-gutter-md">
                 <div>
+                  <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Modo Experto (Bootloader y ROMs)</p>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Habilita Cambio de OS (Fastboot/Sideload). Riesgo de pérdida de datos si desbloqueas bootloader.</p>
+                </div>
+                <button id="expert-mode-toggle" type="button" role="switch" aria-checked="false" aria-label="Activar Modo Experto" class="px-3 py-1.5 rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm border border-light-outline-variant/60 transition-colors duration-state-change">
+                  Desactivado
+                </button>
+              </div>
+
+              <div class="py-3 flex items-center justify-between gap-gutter-md">
+                <div>
                   <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Apariencia visual</p>
                   <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Claro Stitch por defecto o modo oscuro</p>
                 </div>
@@ -1183,6 +1218,100 @@
         <div id="save-toast" hidden role="status" class="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-md bg-sidebar-bottom text-light-on-primary shadow-lg font-label text-label-sm flex items-center gap-2">
           <span class="material-symbols-outlined text-[18px] text-accent-emerald" aria-hidden="true">check_circle</span>
           <span id="save-toast-text">Preferencias guardadas en SaludMovil.</span>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           VISTA 10: MODO EXPERTO / CAMBIO DE OS (Fase 6)
+           ===================================================================== -->
+      <section id="view-os-flasher" data-view-panel="os-flasher" hidden class="flex flex-col gap-gutter-lg">
+        <section class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Cambio de OS — Asistente Modo Experto</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+              Flasheo guiado en 4 pasos con verificación obligatoria de codename y SHA256.
+            </p>
+          </div>
+          <button id="btn-os-refresh-compat" type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-2 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-sm transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+            <span>Actualizar diagnóstico</span>
+          </button>
+        </section>
+
+        <!-- Paso 1: Diagnóstico de compatibilidad -->
+        <article class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-sm flex flex-col gap-gutter-md">
+          <h3 class="font-title text-title-md text-light-on-surface">Paso 1 — Diagnóstico de compatibilidad</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-gutter-sm">
+            <div class="rounded-md bg-light-surface-container-low p-gutter-sm">
+              <p class="font-label text-label-sm text-light-on-surface-variant">Codename</p>
+              <p id="os-compat-codename" class="font-mono text-mono-sm text-light-on-surface font-semibold">--</p>
+            </div>
+            <div class="rounded-md bg-light-surface-container-low p-gutter-sm">
+              <p class="font-label text-label-sm text-light-on-surface-variant">ABI / SoC</p>
+              <p id="os-compat-abi" class="font-mono text-mono-sm text-light-on-surface">--</p>
+            </div>
+            <div class="rounded-md bg-light-surface-container-low p-gutter-sm">
+              <p class="font-label text-label-sm text-light-on-surface-variant">Particiones A/B</p>
+              <p id="os-compat-ab" class="font-mono text-mono-sm text-light-on-surface">--</p>
+            </div>
+            <div class="rounded-md bg-light-surface-container-low p-gutter-sm">
+              <p class="font-label text-label-sm text-light-on-surface-variant">Bootloader</p>
+              <p id="os-compat-bootloader" class="font-mono text-mono-sm text-light-on-surface">--</p>
+            </div>
+            <div class="rounded-md bg-light-surface-container-low p-gutter-sm">
+              <p class="font-label text-label-sm text-light-on-surface-variant">Fastboot Host</p>
+              <p id="os-compat-fastboot" class="font-mono text-mono-sm text-light-on-surface">--</p>
+            </div>
+          </div>
+          <div id="os-compat-warnings" class="flex flex-col gap-1"></div>
+        </article>
+
+        <!-- Paso 2: Enlaces oficiales y verificación SHA256 -->
+        <article class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-sm flex flex-col gap-gutter-md">
+          <h3 class="font-title text-title-md text-light-on-surface">Paso 2 — Descarga oficial y verificación SHA256</h3>
+          <div id="os-official-links" class="flex flex-wrap items-center gap-gutter-sm"></div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-label-sm text-light-on-surface-variant">Ruta local del archivo (.img o .zip)</span>
+              <input id="os-file-path" type="text" placeholder="/home/usuario/Descargas/lineage-recovery.img" class="px-3 py-2 rounded-md bg-light-surface-container-low border border-light-outline-variant/60 font-mono text-mono-sm text-light-on-surface" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-label-sm text-light-on-surface-variant">Hash SHA256 oficial esperado (64 hex)</span>
+              <input id="os-sha256-input" type="text" placeholder="e3b0c44298fc1c149afbf4c8996fb924..." class="px-3 py-2 rounded-md bg-light-surface-container-low border border-light-outline-variant/60 font-mono text-mono-sm text-light-on-surface" />
+            </label>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <span id="os-sha256-status" class="font-body text-body-sm text-light-on-surface-variant">Sin verificar todavía.</span>
+            <button id="btn-os-verify-sha256" type="button" class="px-gutter-md py-2 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-sm transition-colors duration-state-change">
+              Verificar SHA256
+            </button>
+          </div>
+        </article>
+
+        <!-- Paso 3 y Paso 4 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg">
+          <article class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-sm flex flex-col gap-gutter-md">
+            <h3 class="font-title text-title-md text-light-on-surface">Paso 3 — Reinicio guiado</h3>
+            <p class="font-body text-body-sm text-light-on-surface-variant">
+              Reinicia el dispositivo al modo requerido (si falla por botones: Motorola suele usar Volumen Abajo + Encendido para Fastboot).
+            </p>
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <button id="btn-os-reboot-bootloader" type="button" class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/60 hover:bg-light-surface-container font-label text-label-sm">Reinciar a Bootloader</button>
+              <button id="btn-os-reboot-recovery" type="button" class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/60 hover:bg-light-surface-container font-label text-label-sm">Reiniciar a Recovery</button>
+            </div>
+          </article>
+
+          <article class="bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/40 shadow-sm flex flex-col gap-gutter-md">
+            <h3 class="font-title text-title-md text-light-on-surface">Paso 4 — Flasheo controlado y consola en vivo</h3>
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <button id="btn-os-flash-recovery" type="button" disabled class="px-3 py-2 rounded-md bg-accent-emerald text-on-accent-emerald font-label text-label-sm disabled:opacity-50">Flash Recovery (.img)</button>
+              <button id="btn-os-boot-image" type="button" disabled class="px-3 py-2 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50">Fastboot Boot (.img)</button>
+              <button id="btn-os-adb-sideload" type="button" disabled class="px-3 py-2 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50">ADB Sideload (.zip)</button>
+              <button id="btn-os-unlock-data" type="button" class="px-3 py-2 rounded-md bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/60 font-label text-label-sm">Consultar Unlock Data</button>
+              <button id="btn-os-flashing-unlock" type="button" class="px-3 py-2 rounded-md bg-light-error-container text-light-on-error-container font-label text-label-sm">Desbloquear Bootloader</button>
+            </div>
+            <pre id="os-flash-console" class="rounded-md bg-sidebar-bottom text-light-on-primary p-gutter-md font-mono text-mono-sm min-h-[140px] max-h-[240px] overflow-y-auto whitespace-pre-wrap">Esperando operación controlada…</pre>
+          </article>
         </div>
       </section>
 
@@ -1254,6 +1383,31 @@
       <div class="flex items-center justify-end gap-gutter-sm pt-1">
         <button id="batch-cancel" type="button" autofocus class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-lg transition-colors duration-state-change">Cancelar</button>
         <button id="batch-confirm" type="button" class="px-gutter-lg py-2 rounded-md bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-lg transition-colors duration-state-change">Ejecutar seleccionadas</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Codename Confirmation Dialog for Expert OS Flasher -->
+  <dialog id="os-codename-dialog" class="p-0 bg-transparent border-0 max-w-md w-full" aria-labelledby="os-codename-modal-title">
+    <form method="dialog" class="w-full bg-light-surface-container-lowest rounded-lg p-gutter-lg border border-light-outline-variant/50 shadow-xl flex flex-col gap-gutter-md">
+      <div class="flex items-start gap-gutter-sm">
+        <div class="w-10 h-10 rounded-md bg-light-error-container text-light-on-error-container flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">warning</span>
+        </div>
+        <div>
+          <h3 id="os-codename-modal-title" class="font-headline text-headline-md text-light-on-surface">Confirmación por Codename</h3>
+          <p id="os-codename-modal-desc" class="font-body text-body-sm text-light-on-surface-variant"></p>
+        </div>
+      </div>
+      <label class="flex flex-col gap-1.5">
+        <span class="font-label text-label-sm text-light-on-surface">
+          Escribe el codename exacto (<strong id="os-codename-expected"></strong>) para confirmar:
+        </span>
+        <input id="os-codename-input" type="text" autocomplete="off" class="px-3 py-2 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/70 font-mono text-mono-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary" />
+      </label>
+      <div class="flex items-center justify-end gap-gutter-sm pt-1">
+        <button id="os-codename-cancel" type="button" autofocus class="px-gutter-md py-2 rounded-md bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container font-label text-label-lg">Cancelar</button>
+        <button id="os-codename-confirm" type="button" disabled class="px-gutter-lg py-2 rounded-md bg-light-error-container text-light-on-error-container font-label text-label-lg disabled:opacity-50">Ejecutar</button>
       </div>
     </form>
   </dialog>

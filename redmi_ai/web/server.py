@@ -16,14 +16,16 @@ import tempfile
 import urllib.parse
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from redmi_ai.android.adb import AdbDevice, AdbError, AdbRunner, SubprocessAdbRunner
 from redmi_ai.android.ads import _sample_foreground_component
+from redmi_ai.android.fastboot import FastbootRunner, NullFastbootRunner, SubprocessFastbootRunner
 from redmi_ai.android.telemetry import (
     collect_live_telemetry,
     open_hyperos_memory_extension,
 )
+from redmi_ai.android.usb_discovery import discover_all_devices
 from redmi_ai.commands.analyses import (
     delete_saved_analysis,
     list_saved_analyses,
@@ -51,6 +53,13 @@ from redmi_ai.commands.optimization import (
     build_optimization_suggestions,
     collect_optimization_suggestions,
     execute_batch_web_actions,
+)
+from redmi_ai.commands.os_flasher import (
+    check_expert_gate,
+    collect_os_compatibility,
+    execute_os_flash_action,
+    execute_os_reboot,
+    verify_file_sha256,
 )
 from redmi_ai.security.audit import AuditLogger
 from redmi_ai.security.sanitizer import sanitize_serial
@@ -94,13 +103,15 @@ class SaludMovilServer:
         self,
         runner: AdbRunner | None = None,
         *,
+        fastboot_runner: FastbootRunner | None = None,
+        lsusb_fn: Callable[[], str] | None = None,
         host: str = "127.0.0.1",
         port: int = 8765,
         token: str | None = None,
         logs_dir: Path = Path("logs"),
         reports_dir: Path = Path("reports"),
         include_sensitive: bool = False,
-        telemetry_interval: float = 4.0,
+        telemetry_interval: float = 3.0,
         cwd: Path | None = None,
     ) -> None:
         if host != "127.0.0.1":
@@ -111,12 +122,28 @@ class SaludMovilServer:
         self.port = port
         self.token = token or secrets.token_urlsafe(32)
         self.runner: AdbRunner = runner or SubprocessAdbRunner()
+        is_custom_runner = runner is not None and not isinstance(runner, SubprocessAdbRunner)
+        if fastboot_runner is not None:
+            self.fastboot_runner: FastbootRunner = fastboot_runner
+        elif is_custom_runner:
+            self.fastboot_runner = NullFastbootRunner()
+        else:
+            self.fastboot_runner = SubprocessFastbootRunner()
+        if lsusb_fn is not None:
+            self.lsusb_fn: Callable[[], str] | None = lsusb_fn
+        elif is_custom_runner:
+            self.lsusb_fn = lambda: ""
+        else:
+            self.lsusb_fn = None
+
         self.logs_dir = Path(logs_dir)
         self.reports_dir = Path(reports_dir)
         self.audit = AuditLogger(self.logs_dir)
         self.include_sensitive = include_sensitive
         self.telemetry_interval = max(0.05, float(telemetry_interval))
         self.cwd = cwd or Path.cwd()
+        self.expert_mode: bool = False
+        self._verified_os_files: dict[str, dict[str, Any]] = {}
 
         self._server: asyncio.AbstractServer | None = None
         self._id_to_serial: dict[str, str] = {}
@@ -151,6 +178,26 @@ class SaludMovilServer:
             "state": dev.state,
             "model": dev.model,
         }
+
+    def _discover_devices(self) -> dict[str, Any]:
+        return discover_all_devices(
+            self.runner,
+            self.fastboot_runner,
+            lsusb_fn=self.lsusb_fn,
+            include_sensitive=self.include_sensitive,
+            id_for_key_fn=self._device_id_for_serial,
+        )
+
+    def _resolve_os_target(self, device_id: str | None) -> tuple[str | None, str | None]:
+        """Resolve an ADB or Fastboot serial and transport for OS Flasher endpoints."""
+        self._discover_devices()
+        if device_id and device_id in self._id_to_serial:
+            raw_key = self._id_to_serial[device_id]
+            if raw_key.startswith("fastboot:"):
+                return raw_key[len("fastboot:"):], "fastboot"
+            if not raw_key.startswith("usb:"):
+                return raw_key, "adb"
+        return None, None
 
     def _resolve_target_serial(self, device_id: str | None) -> tuple[str, str]:
         devices = self.runner.list_devices()
@@ -409,12 +456,8 @@ class SaludMovilServer:
 
         try:
             if path == "/api/devices" and method == "GET":
-                devices = await asyncio.to_thread(self.runner.list_devices)
-                await self._send_json(
-                    writer,
-                    200,
-                    {"devices": [self._public_device_record(d) for d in devices]},
-                )
+                discovery = await asyncio.to_thread(self._discover_devices)
+                await self._send_json(writer, 200, discovery)
                 return
 
             if path == "/api/terminal/presets" and method == "GET":
@@ -749,6 +792,159 @@ class SaludMovilServer:
                 await self._send_json(writer, 200, res)
                 return
 
+            if path == "/api/expert/status" and method == "GET":
+                await self._send_json(writer, 200, {"expert_mode": self.expert_mode})
+                return
+
+            if path == "/api/expert/toggle" and method == "POST":
+                enabled = bool(payload.get("enabled") is True)
+                if enabled and payload.get("confirmed") is not True:
+                    await self._send_json(
+                        writer,
+                        403,
+                        {"error": "Se requiere confirmación explícita del usuario para activar Modo Experto."},
+                    )
+                    return
+                self.expert_mode = enabled
+                self.audit.record(
+                    event_type="expert_mode_toggle",
+                    target="saludmovil:expert_mode",
+                    command=f"expert_mode={'on' if enabled else 'off'}",
+                    status="executed",
+                    previous_state={"expert_mode": enabled},
+                    rollback_command=None,
+                )
+                await self._send_json(writer, 200, {"expert_mode": self.expert_mode})
+                return
+
+            if path == "/api/os/compatibility" and method == "GET":
+                if not self.expert_mode:
+                    await self._send_json(
+                        writer,
+                        403,
+                        {"error": "Modo Experto está desactivado. Actívalo en Ajustes para acceder a Cambio de OS."},
+                    )
+                    return
+                target_serial, target_transport = await asyncio.to_thread(
+                    self._resolve_os_target, device_id
+                )
+                compat = await asyncio.to_thread(
+                    collect_os_compatibility,
+                    self.runner,
+                    self.fastboot_runner,
+                    serial=target_serial,
+                    transport=target_transport,
+                    include_sensitive=self.include_sensitive,
+                )
+                await self._send_json(writer, 200, compat)
+                return
+
+            if path == "/api/os/verify-sha256" and method == "POST":
+                if not self.expert_mode:
+                    await self._send_json(
+                        writer,
+                        403,
+                        {"error": "Modo Experto está desactivado. Actívalo en Ajustes."},
+                    )
+                    return
+                res = await asyncio.to_thread(
+                    verify_file_sha256,
+                    Path(str(payload.get("file_path") or "")),
+                    str(payload.get("expected_sha256") or ""),
+                )
+                if res.get("verified"):
+                    self._verified_os_files[res["resolved_path"]] = res
+                await self._send_json(writer, 200, res)
+                return
+
+            if path == "/api/os/reboot" and method == "POST":
+                target_serial, target_transport = await asyncio.to_thread(
+                    self._resolve_os_target, device_id
+                )
+                compat = await asyncio.to_thread(
+                    collect_os_compatibility,
+                    self.runner,
+                    self.fastboot_runner,
+                    serial=target_serial,
+                    transport=target_transport,
+                    include_sensitive=self.include_sensitive,
+                )
+                ok, gate_msg = check_expert_gate(
+                    expert_mode=self.expert_mode,
+                    confirmed=bool(payload.get("confirmed") is True),
+                    typed_codename=str(payload.get("codename") or ""),
+                    actual_codename=str(compat.get("codename") or ""),
+                )
+                if not ok:
+                    self.audit.record(
+                        event_type="os_reboot",
+                        target=str(compat.get("codename") or "unknown"),
+                        command=f"reboot {payload.get('target_mode') or ''}",
+                        status="blocked_by_policy",
+                        previous_state={"policy_reason": gate_msg},
+                        rollback_command=None,
+                    )
+                    await self._send_json(writer, 403, {"status": "blocked_by_policy", "error": gate_msg})
+                    return
+                res = await asyncio.to_thread(
+                    execute_os_reboot,
+                    self.runner,
+                    self.fastboot_runner,
+                    target_mode=str(payload.get("target_mode") or ""),
+                    serial=target_serial or "",
+                    transport=str(compat.get("transport") or "adb"),
+                    audit=self.audit,
+                    include_sensitive=self.include_sensitive,
+                )
+                await self._send_json(writer, 200, res)
+                return
+
+            if path == "/api/os/flash" and method == "POST":
+                target_serial, target_transport = await asyncio.to_thread(
+                    self._resolve_os_target, device_id
+                )
+                compat = await asyncio.to_thread(
+                    collect_os_compatibility,
+                    self.runner,
+                    self.fastboot_runner,
+                    serial=target_serial,
+                    transport=target_transport,
+                    include_sensitive=self.include_sensitive,
+                )
+                ok, gate_msg = check_expert_gate(
+                    expert_mode=self.expert_mode,
+                    confirmed=bool(payload.get("confirmed") is True),
+                    typed_codename=str(payload.get("codename") or ""),
+                    actual_codename=str(compat.get("codename") or ""),
+                )
+                if not ok:
+                    self.audit.record(
+                        event_type="os_flash",
+                        target=str(compat.get("codename") or "unknown"),
+                        command=str(payload.get("action") or ""),
+                        status="blocked_by_policy",
+                        previous_state={"policy_reason": gate_msg},
+                        rollback_command=None,
+                    )
+                    await self._send_json(writer, 403, {"status": "blocked_by_policy", "error": gate_msg})
+                    return
+                raw_fp = payload.get("file_path")
+                fp = Path(str(raw_fp)) if raw_fp else None
+                res = await asyncio.to_thread(
+                    execute_os_flash_action,
+                    self.runner,
+                    self.fastboot_runner,
+                    action=str(payload.get("action") or ""),
+                    serial=target_serial or "",
+                    file_path=fp,
+                    expected_sha256=payload.get("expected_sha256"),
+                    acknowledge_wipe=bool(payload.get("acknowledge_wipe") is True),
+                    audit=self.audit,
+                    include_sensitive=self.include_sensitive,
+                )
+                await self._send_json(writer, 200, res)
+                return
+
             await self._send_json(writer, 404, {"error": f"Endpoint no encontrado: {path}"})
         except AdbError as exc:
             await self._send_json(
@@ -805,6 +1001,8 @@ class SaludMovilServer:
                 await self._ws_ads_watch_loop(ws, auth_msg.get("device_id"))
             elif path == "/ws/terminal":
                 await self._ws_terminal_loop(ws)
+            elif path == "/ws/os-flash":
+                await self._ws_os_flash_loop(ws)
             else:
                 await ws.send_close(1008, "Unknown WebSocket endpoint")
         except (asyncio.TimeoutError, json.JSONDecodeError, ValueError, TypeError, OSError):
@@ -843,14 +1041,16 @@ class SaludMovilServer:
         try:
             while not ws.closed and not ctrl_task.done():
                 try:
-                    devices = await asyncio.to_thread(self.runner.list_devices)
-                    pub_devices = [self._public_device_record(d) for d in devices]
-                    cur_ids = tuple(d["device_id"] for d in pub_devices)
-                    if last_device_ids is not None and cur_ids != last_device_ids:
+                    discovery = await asyncio.to_thread(self._discover_devices)
+                    pub_devices = discovery["devices"]
+                    cur_sig = tuple((d["device_id"], d["state"]) for d in pub_devices)
+                    if last_device_ids is not None and cur_sig != last_device_ids:
                         await ws.send_json({"type": "devices_changed", "devices": pub_devices})
-                    last_device_ids = cur_ids
+                    last_device_ids = cur_sig
 
-                    authorized = [d for d in devices if d.state == "device"]
+                    authorized = [
+                        d for d in pub_devices if d.get("transport") == "adb" and d.get("state") == "device"
+                    ]
                     if authorized:
                         serial, resolved_id = await asyncio.to_thread(
                             self._resolve_target_serial, selected_id
@@ -864,6 +1064,8 @@ class SaludMovilServer:
                                 "type": "telemetry",
                                 "device_id": resolved_id,
                                 "devices": pub_devices,
+                                "fastboot_available": discovery["fastboot_available"],
+                                "fastboot_hint": discovery["fastboot_hint"],
                                 "telemetry": safe_snap,
                             }
                         )
@@ -872,6 +1074,8 @@ class SaludMovilServer:
                             {
                                 "type": "devices_status",
                                 "devices": pub_devices,
+                                "fastboot_available": discovery["fastboot_available"],
+                                "fastboot_hint": discovery["fastboot_hint"],
                             }
                         )
                 except AdbError as exc:
@@ -1061,3 +1265,62 @@ class SaludMovilServer:
             self._bg_tasks.discard(writer_task)
             with contextlib.suppress(asyncio.CancelledError):
                 await writer_task
+
+    async def _ws_os_flash_loop(self, ws: WebSocketConnection) -> None:
+        raw = await ws.recv_text(timeout=15.0)
+        if not raw:
+            await ws.send_close(1000, "No command")
+            return
+        try:
+            msg = json.loads(raw)
+        except json.JSONDecodeError:
+            await ws.send_json({"type": "error", "message": "JSON inválido."})
+            return
+        if not isinstance(msg, dict) or msg.get("type") != "flash":
+            await ws.send_json({"type": "error", "message": "Comando WebSocket inválido."})
+            return
+
+        dev_id = msg.get("device_id")
+        target_serial, target_transport = await asyncio.to_thread(self._resolve_os_target, dev_id)
+        compat = await asyncio.to_thread(
+            collect_os_compatibility,
+            self.runner,
+            self.fastboot_runner,
+            serial=target_serial,
+            transport=target_transport,
+            include_sensitive=self.include_sensitive,
+        )
+        ok, gate_msg = check_expert_gate(
+            expert_mode=self.expert_mode,
+            confirmed=bool(msg.get("confirmed") is True),
+            typed_codename=str(msg.get("codename") or ""),
+            actual_codename=str(compat.get("codename") or ""),
+        )
+        if not ok:
+            await ws.send_json({"type": "error", "status": "blocked_by_policy", "message": gate_msg})
+            return
+
+        loop = asyncio.get_running_loop()
+
+        def _on_line(line: str) -> None:
+            asyncio.run_coroutine_threadsafe(ws.send_json({"type": "output", "line": line}), loop)
+
+        raw_fp = msg.get("file_path")
+        fp = Path(str(raw_fp)) if raw_fp else None
+        try:
+            result = await asyncio.to_thread(
+                execute_os_flash_action,
+                self.runner,
+                self.fastboot_runner,
+                action=str(msg.get("action") or ""),
+                serial=target_serial or "",
+                file_path=fp,
+                expected_sha256=msg.get("expected_sha256"),
+                acknowledge_wipe=bool(msg.get("acknowledge_wipe") is True),
+                audit=self.audit,
+                include_sensitive=self.include_sensitive,
+                on_line=_on_line,
+            )
+            await ws.send_json({"type": "done", "result": result})
+        except ValueError as exc:
+            await ws.send_json({"type": "error", "message": str(exc)})

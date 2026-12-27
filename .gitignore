@@ -6,3 +6,7 @@ reports/*.md
 reports/*.json
 logs/*.jsonl
 .pytest_cache/
+MOTO-G31-*.md
+MOTO-G31-MAXIMUM-CONTROL/
+moto-g31/
+docs/asistente/

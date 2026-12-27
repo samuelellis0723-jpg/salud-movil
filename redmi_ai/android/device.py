@@ -20,6 +20,18 @@ _GETPROP_KEYS = (
     "ro.hardware",
 )
 
+_EXTENDED_GETPROP_KEYS = (
+    "ro.board.platform",
+    "ro.soc.model",
+    "ro.product.cpu.abi",
+    "ro.product.cpu.abilist",
+    "ro.boot.slot_suffix",
+    "ro.build.ab_update",
+    "ro.treble.enabled",
+    "ro.boot.verifiedbootstate",
+    "ro.boot.flash.locked",
+)
+
 _BATTERY_STATUS_MAP = {
     "1": "Unknown",
     "2": "Charging",
@@ -56,6 +68,13 @@ class DeviceInfo:
     battery_status: str | None
     adb_capabilities: dict[str, bool] = field(default_factory=dict)
     unavailable: dict[str, str] = field(default_factory=dict)
+    soc: str = ""
+    abi: str = ""
+    ab_partitions: bool | None = None
+    slot_suffix: str = ""
+    treble_enabled: bool | None = None
+    bootloader_state: str = "unknown"
+    verified_boot_state: str = ""
 
 
 _STDERR_FAILURE_MARKERS = (
@@ -198,10 +217,23 @@ def _probe_capabilities(
     return capabilities
 
 
+def _collect_extended_properties(runner: AdbRunner, serial: str) -> dict[str, str]:
+    """Probe optional SoC/ABI/A-B/Treble/Bootloader properties without failing core info."""
+    extra: dict[str, str] = {}
+    for key in _EXTENDED_GETPROP_KEYS:
+        res, reason = _shell_probe(runner, f"getprop {key}", serial)
+        if reason is None and res is not None:
+            extra[key] = res.stdout.strip()
+        else:
+            extra[key] = ""
+    return extra
+
+
 def collect_device_info(runner: AdbRunner, serial: str) -> DeviceInfo:
     """Collect hardware, OS flavor/version, RAM, battery, and ADB capability status."""
     unavailable: dict[str, str] = {}
     props = _collect_properties(runner, serial, unavailable)
+    ext = _collect_extended_properties(runner, serial)
 
     sdk_raw = props.get("ro.build.version.sdk", "").strip()
     sdk_int: int | None = int(sdk_raw) if sdk_raw.isdigit() else None
@@ -234,6 +266,31 @@ def collect_device_info(runner: AdbRunner, serial: str) -> DeviceInfo:
 
     capabilities = _probe_capabilities(runner, serial, unavailable)
 
+    soc = ext.get("ro.soc.model") or ext.get("ro.board.platform") or props.get("ro.hardware", "")
+    abi = ext.get("ro.product.cpu.abi") or (ext.get("ro.product.cpu.abilist", "").split(",")[0].strip())
+    slot_suffix = ext.get("ro.boot.slot_suffix", "")
+    ab_raw = ext.get("ro.build.ab_update", "").lower()
+    if ab_raw == "true" or bool(slot_suffix):
+        ab_partitions: bool | None = True
+    elif ab_raw == "false":
+        ab_partitions = False
+    else:
+        ab_partitions = None
+
+    treble_raw = ext.get("ro.treble.enabled", "").lower()
+    treble_enabled: bool | None = (
+        True if treble_raw == "true" else False if treble_raw == "false" else None
+    )
+
+    verified_boot = ext.get("ro.boot.verifiedbootstate", "").lower()
+    flash_locked = ext.get("ro.boot.flash.locked", "")
+    if flash_locked == "0" or verified_boot == "orange":
+        bootloader_state = "unlocked"
+    elif flash_locked == "1" or verified_boot == "green":
+        bootloader_state = "locked"
+    else:
+        bootloader_state = "unknown"
+
     return DeviceInfo(
         manufacturer=props.get("ro.product.manufacturer", ""),
         brand=props.get("ro.product.brand", ""),
@@ -250,4 +307,11 @@ def collect_device_info(runner: AdbRunner, serial: str) -> DeviceInfo:
         battery_status=battery_status,
         adb_capabilities=capabilities,
         unavailable=unavailable,
+        soc=soc,
+        abi=abi,
+        ab_partitions=ab_partitions,
+        slot_suffix=slot_suffix,
+        treble_enabled=treble_enabled,
+        bootloader_state=bootloader_state,
+        verified_boot_state=verified_boot,
     )

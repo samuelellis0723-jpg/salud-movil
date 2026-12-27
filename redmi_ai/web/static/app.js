@@ -42,6 +42,10 @@
     adsWatching: false,
     terminalManager: null,
     toastTimer: null,
+    expertMode: false,
+    osCompat: null,
+    osVerifiedFile: null,
+    lastAuthorizedId: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -118,6 +122,8 @@
       loadHistory();
     } else if (viewName === "analyses") {
       loadAnalyses();
+    } else if (viewName === "os-flasher") {
+      loadOsCompatibility();
     }
     if (viewName === "live-monitor") {
       startLiveMonitorLoop();
@@ -209,6 +215,10 @@
     const active = state.devices.find((d) => d.device_id === state.deviceId) || null;
     const dot = $("badge-dot");
     const sideDot = $("sidebar-status-dot");
+    const tBadge = $("header-transport-badge");
+    const banner = $("usb-assistant-banner");
+    const stepsList = $("usb-assistant-steps");
+
     if (active && active.state === "device") {
       dot.className = "inline-block w-2.5 h-2.5 rounded-full bg-accent-emerald shrink-0";
       sideDot.className = "absolute bottom-0 right-0 w-3 h-3 rounded-full bg-accent-emerald border-2 border-sidebar-top";
@@ -216,14 +226,87 @@
       $("header-device-subtitle").textContent = `Conectado vía USB • Serial ${active.serial} • Sin Root`;
       $("sidebar-env-title").textContent = active.model || "redmi-ai";
       $("sidebar-env-subtitle").textContent = `${active.serial} • ADB OK`;
+      if (tBadge) {
+        tBadge.textContent = "ADB";
+        tBadge.className = "px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm";
+        tBadge.hidden = false;
+      }
+      if (banner) banner.hidden = true;
       if (state.terminalManager) state.terminalManager.setSerialDisplay(active.serial);
+      if (state.lastAuthorizedId !== active.device_id) {
+        state.lastAuthorizedId = active.device_id;
+        runInspect();
+      }
+    } else if (active && active.transport === "fastboot") {
+      state.lastAuthorizedId = null;
+      dot.className = "inline-block w-2.5 h-2.5 rounded-full bg-warning shrink-0";
+      sideDot.className = "absolute bottom-0 right-0 w-3 h-3 rounded-full bg-warning border-2 border-sidebar-top";
+      const fb = active.fastboot_info || {};
+      $("header-device-title").textContent = active.model || "Dispositivo en Fastboot";
+      $("header-device-subtitle").textContent = `Fastboot • Codename: ${fb.codename || "?"} • Bootloader: ${fb.bootloader_state || "unknown"}`;
+      $("sidebar-env-title").textContent = fb.codename || "Fastboot";
+      $("sidebar-env-subtitle").textContent = `${active.serial} • Bootloader`;
+      if (tBadge) {
+        tBadge.textContent = "Fastboot";
+        tBadge.className = "px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm";
+        tBadge.hidden = false;
+      }
+      if (banner && stepsList) {
+        $("usb-assistant-title").textContent = `Dispositivo en modo Fastboot (${fb.codename || active.serial})`;
+        $("usb-assistant-subtitle").textContent = `Bootloader: ${fb.bootloader_state || "unknown"} • Ranura activa: ${fb.slot_suffix || "N/A"} • Solo lectura (fastboot getvar all)`;
+        $("usb-assistant-badge").textContent = "Fastboot";
+        const items = [
+          `Codename (product): ${fb.codename || "no reportado"}`,
+          `Estado bootloader (unlocked): ${fb.unlocked || fb.bootloader_state || "unknown"}`,
+          `Ranura activa (current-slot): ${fb.slot_suffix || "N/A"} • Secure: ${fb.secure || "N/A"}`,
+        ].map((t) => {
+          const li = document.createElement("li");
+          li.textContent = t;
+          return li;
+        });
+        stepsList.replaceChildren(...items);
+        banner.hidden = false;
+      }
+      if (state.terminalManager) state.terminalManager.setSerialDisplay(active.serial);
+    } else if (active && (active.transport === "usb_only" || active.state === "unauthorized" || active.state === "offline")) {
+      state.lastAuthorizedId = null;
+      dot.className = "inline-block w-2.5 h-2.5 rounded-full bg-warning shrink-0";
+      sideDot.className = "absolute bottom-0 right-0 w-3 h-3 rounded-full bg-warning border-2 border-sidebar-top";
+      const label = active.transport === "usb_only" ? "Sin Depuración USB" : active.state === "unauthorized" ? "No autorizado" : active.state;
+      $("header-device-title").textContent = `${active.brand || "Android"} ${active.model || ""}`.trim();
+      $("header-device-subtitle").textContent = `${label} • ${active.serial}`;
+      $("sidebar-env-title").textContent = active.brand || "USB Android";
+      $("sidebar-env-subtitle").textContent = label;
+      if (tBadge) {
+        tBadge.textContent = active.transport === "usb_only" ? "USB sin ADB" : label;
+        tBadge.className = "px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm";
+        tBadge.hidden = false;
+      }
+      if (banner && stepsList) {
+        $("usb-assistant-title").textContent = `${active.brand || "Android"} ${active.model || ""} — ${label}`;
+        $("usb-assistant-subtitle").textContent = "Sigue estos 3 pasos en tu teléfono; en cuanto autorices ADB, SaludMovil lo escaneará automáticamente:";
+        $("usb-assistant-badge").textContent = label;
+        const steps = Array.isArray(active.debug_steps) ? active.debug_steps : [];
+        stepsList.replaceChildren(
+          ...steps.map((s) => {
+            const li = document.createElement("li");
+            li.textContent = s;
+            return li;
+          })
+        );
+        banner.hidden = false;
+      }
+      if (state.terminalManager) state.terminalManager.setSerialDisplay("—");
     } else {
+      state.lastAuthorizedId = null;
       dot.className = "inline-block w-2.5 h-2.5 rounded-full bg-light-outline shrink-0";
       sideDot.className = "absolute bottom-0 right-0 w-3 h-3 rounded-full bg-warning border-2 border-sidebar-top";
-      $("header-device-title").textContent = active ? `${active.model || "Android"} (${active.state})` : "Esperando dispositivo…";
-      $("header-device-subtitle").textContent = "Conecta tu teléfono con Depuración USB • 127.0.0.1";
+      $("header-device-title").textContent = "Esperando dispositivo…";
+      $("header-device-subtitle").textContent = "Conecta tu teléfono por USB (ADB, Fastboot o MTP) • 127.0.0.1";
       $("sidebar-env-title").textContent = "redmi-ai";
       $("sidebar-env-subtitle").textContent = "Linux Mint • Py 3.12";
+      if (tBadge) tBadge.hidden = true;
+      if (banner) banner.hidden = true;
       if (state.terminalManager) state.terminalManager.setSerialDisplay("—");
     }
   }
@@ -234,7 +317,12 @@
       const osLabel = dev.hyperos_version
         ? `Android ${dev.android_version || "?"} • HyperOS ${dev.hyperos_version}`
         : `Android ${dev.android_version || "?"}`;
-      $("device-card-os").textContent = osLabel;
+      const extraParts = [];
+      if (dev.device) extraParts.push(dev.device);
+      if (dev.abi) extraParts.push(dev.abi);
+      if (dev.ab_partitions === true) extraParts.push(`A/B${dev.slot_suffix || ""}`);
+      if (dev.bootloader_state && dev.bootloader_state !== "unknown") extraParts.push(`BL: ${dev.bootloader_state}`);
+      $("device-card-os").textContent = extraParts.length ? `${osLabel} • ${extraParts.join(" • ")}` : osLabel;
     }
 
     const partitions = state.inspection?.storage?.partitions || [];
@@ -1398,6 +1486,17 @@
       }, 3000);
     });
     $("btn-settings-open-history").addEventListener("click", () => switchView("history"));
+    const expBtn = $("expert-mode-toggle");
+    if (expBtn) expBtn.addEventListener("click", toggleExpertMode);
+    if ($("btn-os-refresh-compat")) $("btn-os-refresh-compat").addEventListener("click", loadOsCompatibility);
+    if ($("btn-os-verify-sha256")) $("btn-os-verify-sha256").addEventListener("click", verifyOsFileSha256);
+    if ($("btn-os-reboot-bootloader")) $("btn-os-reboot-bootloader").addEventListener("click", () => runOsReboot("bootloader"));
+    if ($("btn-os-reboot-recovery")) $("btn-os-reboot-recovery").addEventListener("click", () => runOsReboot("recovery"));
+    if ($("btn-os-flash-recovery")) $("btn-os-flash-recovery").addEventListener("click", () => runOsFlashWs("flash_recovery"));
+    if ($("btn-os-boot-image")) $("btn-os-boot-image").addEventListener("click", () => runOsFlashWs("boot_image"));
+    if ($("btn-os-adb-sideload")) $("btn-os-adb-sideload").addEventListener("click", () => runOsFlashWs("adb_sideload"));
+    if ($("btn-os-unlock-data")) $("btn-os-unlock-data").addEventListener("click", () => runOsFlashWs("oem_get_unlock_data"));
+    if ($("btn-os-flashing-unlock")) $("btn-os-flashing-unlock").addEventListener("click", () => runOsFlashWs("flashing_unlock", { acknowledgeWipe: true }));
     $("clear-cache-btn").addEventListener("click", () => {
       try {
         localStorage.removeItem("saludmovil_theme");
@@ -2311,6 +2410,253 @@
     }
   }
 
+  function _applyExpertModeUi(enabled) {
+    state.expertMode = Boolean(enabled);
+    const nav = $("nav-os-flasher");
+    if (nav) nav.hidden = !state.expertMode;
+    const btn = $("expert-mode-toggle");
+    if (btn) {
+      btn.setAttribute("aria-checked", String(state.expertMode));
+      btn.textContent = state.expertMode ? "Activado" : "Desactivado";
+      btn.className = state.expertMode
+        ? "px-3 py-1.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm border border-light-error/40 transition-colors duration-state-change"
+        : "px-3 py-1.5 rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm border border-light-outline-variant/60 transition-colors duration-state-change";
+    }
+    if (!state.expertMode && state.activeView === "os-flasher") {
+      switchView("dashboard");
+    }
+  }
+
+  async function syncExpertModeStatus() {
+    try {
+      const data = await apiFetch("/api/expert/status");
+      _applyExpertModeUi(Boolean(data.expert_mode));
+    } catch (_) {}
+  }
+
+  async function toggleExpertMode() {
+    const next = !state.expertMode;
+    if (next) {
+      const ok = await openConfirmDialog({
+        title: "Activar Modo Experto (Bootloader y ROMs)",
+        what: "Habilita el asistente de Cambio de OS (Fastboot / Recovery / Sideload).",
+        risk: "ADVERTENCIA: Desbloquear el bootloader borra todos los datos del teléfono y flashear imágenes incorrectas puede provocar un brick.",
+        command: "expert_mode = on",
+        rollback: "Desactivar interruptor en Ajustes",
+        requireTyped: false,
+      });
+      if (!ok) return;
+    }
+    try {
+      const res = await apiFetch("/api/expert/toggle", {
+        method: "POST",
+        body: JSON.stringify({ enabled: next, confirmed: true }),
+      });
+      _applyExpertModeUi(Boolean(res.expert_mode));
+      showToast(res.expert_mode ? "Modo Experto activado." : "Modo Experto desactivado.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function loadOsCompatibility() {
+    if (!state.expertMode) return;
+    try {
+      const qs = state.deviceId ? `?device_id=${encodeURIComponent(state.deviceId)}` : "";
+      const data = await apiFetch(`/api/os/compatibility${qs}`);
+      state.osCompat = data;
+      $("os-compat-codename").textContent = data.codename || "Desconocido";
+      $("os-compat-abi").textContent = [data.abi, data.soc].filter(Boolean).join(" / ") || "--";
+      $("os-compat-ab").textContent =
+        data.ab_partitions === true ? `Sí (${data.slot_suffix || "A/B"})` : data.ab_partitions === false ? "No (A-only)" : "N/D";
+      $("os-compat-bootloader").textContent = data.bootloader_state || "unknown";
+      $("os-compat-fastboot").textContent = data.fastboot_available ? "Instalado" : "No instalado";
+
+      const warnHost = $("os-compat-warnings");
+      warnHost.replaceChildren(
+        ...(data.warnings || []).map((w) => {
+          const p = document.createElement("p");
+          p.className = "rounded-sm bg-warning-container text-on-warning-container px-2.5 py-1.5 font-body text-body-sm";
+          p.textContent = w;
+          return p;
+        })
+      );
+
+      const linksHost = $("os-official-links");
+      linksHost.replaceChildren(
+        ...(data.official_links || []).map((lk) => {
+          const a = document.createElement("a");
+          a.href = lk.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.className = "inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-light-surface-container-low text-light-primary border border-light-outline-variant/50 hover:bg-light-surface-container font-label text-label-sm";
+          a.textContent = lk.label;
+          return a;
+        })
+      );
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function verifyOsFileSha256() {
+    const filePath = ($("os-file-path").value || "").trim();
+    const expected = ($("os-sha256-input").value || "").trim();
+    const statusEl = $("os-sha256-status");
+    try {
+      const res = await apiFetch("/api/os/verify-sha256", {
+        method: "POST",
+        body: JSON.stringify({ file_path: filePath, expected_sha256: expected }),
+      });
+      if (res.verified) {
+        state.osVerifiedFile = {
+          file_path: res.resolved_path,
+          expected_sha256: res.expected_sha256,
+          file_type: res.file_type,
+        };
+        statusEl.className = "font-body text-body-sm text-success font-medium";
+        statusEl.textContent = `${res.message} (${res.file_type.toUpperCase()})`;
+        $("btn-os-flash-recovery").disabled = res.file_type !== "img";
+        $("btn-os-boot-image").disabled = res.file_type !== "img";
+        $("btn-os-adb-sideload").disabled = res.file_type !== "zip";
+      } else {
+        state.osVerifiedFile = null;
+        statusEl.className = "font-body text-body-sm text-light-error font-medium";
+        statusEl.textContent = res.message;
+        $("btn-os-flash-recovery").disabled = true;
+        $("btn-os-boot-image").disabled = true;
+        $("btn-os-adb-sideload").disabled = true;
+      }
+    } catch (err) {
+      state.osVerifiedFile = null;
+      statusEl.className = "font-body text-body-sm text-light-error";
+      statusEl.textContent = err.message;
+      showToast(err.message);
+    }
+  }
+
+  function openCodenameDialog(title, desc, expectedCodename) {
+    const dialog = $("os-codename-dialog");
+    dialog.returnValue = "";
+    $("os-codename-modal-title").textContent = title;
+    $("os-codename-modal-desc").textContent = desc;
+    $("os-codename-expected").textContent = expectedCodename || "desconocido";
+    const input = $("os-codename-input");
+    const confirmBtn = $("os-codename-confirm");
+    input.value = "";
+    confirmBtn.disabled = true;
+    input.oninput = () => {
+      confirmBtn.disabled =
+        !expectedCodename || input.value.trim().toLowerCase() !== expectedCodename.toLowerCase();
+    };
+
+    return new Promise((resolve) => {
+      const cleanup = () => {
+        $("os-codename-cancel").removeEventListener("click", onCancel);
+        confirmBtn.removeEventListener("click", onAccept);
+        dialog.removeEventListener("close", onClose);
+      };
+      const onCancel = () => {
+        cleanup();
+        dialog.close("cancel");
+        resolve(null);
+      };
+      const onAccept = () => {
+        const typed = input.value.trim();
+        cleanup();
+        dialog.close("confirm");
+        resolve(typed);
+      };
+      const onClose = () => {
+        cleanup();
+        resolve(dialog.returnValue === "confirm" ? input.value.trim() : null);
+      };
+      $("os-codename-cancel").addEventListener("click", onCancel);
+      confirmBtn.addEventListener("click", onAccept);
+      dialog.addEventListener("close", onClose);
+      dialog.showModal();
+    });
+  }
+
+  async function runOsReboot(targetMode) {
+    const codename = state.osCompat?.codename || "";
+    const typed = await openCodenameDialog(
+      `Reiniciar a ${targetMode}`,
+      `Reiniciará el dispositivo (${codename || "?"}) a modo ${targetMode}.`,
+      codename
+    );
+    if (!typed) return;
+    try {
+      const res = await apiFetch("/api/os/reboot", {
+        method: "POST",
+        body: JSON.stringify({
+          device_id: state.deviceId,
+          target_mode: targetMode,
+          codename: typed,
+          confirmed: true,
+        }),
+      });
+      showToast(res.message || "Reinicio enviado.");
+      $("os-flash-console").textContent += `\n$ ${res.command || ""}\n${res.message || ""}\n`;
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function runOsFlashWs(action, { acknowledgeWipe = false } = {}) {
+    const codename = state.osCompat?.codename || "";
+    const typed = await openCodenameDialog(
+      `Confirmar operación: ${action}`,
+      acknowledgeWipe
+        ? "ADVERTENCIA: Desbloquear el bootloader BORRARÁ TODOS LOS DATOS del teléfono."
+        : `Se ejecutará '${action}' sobre el dispositivo ${codename || "?"}.`,
+      codename
+    );
+    if (!typed) return;
+
+    const consoleEl = $("os-flash-console");
+    consoleEl.textContent = `Iniciando ${action}...\n`;
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/os-flash`);
+    ws.addEventListener("open", () => {
+      ws.send(JSON.stringify({ type: "auth", token: TOKEN }));
+    });
+    ws.addEventListener("message", (ev) => {
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (msg.type === "auth_ok") {
+        ws.send(
+          JSON.stringify({
+            type: "flash",
+            device_id: state.deviceId,
+            action,
+            file_path: state.osVerifiedFile?.file_path || null,
+            expected_sha256: state.osVerifiedFile?.expected_sha256 || null,
+            codename: typed,
+            confirmed: true,
+            acknowledge_wipe: acknowledgeWipe,
+          })
+        );
+      } else if (msg.type === "output") {
+        consoleEl.textContent += `${msg.line}\n`;
+        consoleEl.scrollTop = consoleEl.scrollHeight;
+      } else if (msg.type === "done") {
+        consoleEl.textContent += `\n[${msg.result?.status || "done"}] ${msg.result?.message || ""}\n`;
+        showToast(msg.result?.message || "Operación finalizada.");
+        loadHistory();
+        ws.close();
+      } else if (msg.type === "error") {
+        consoleEl.textContent += `\nERROR: ${msg.message}\n`;
+        showToast(msg.message);
+        ws.close();
+      }
+    });
+  }
+
   function init() {
     applyTheme(localStorage.getItem("saludmovil_theme") || "light");
     if (window.SaludMovilTerminal) {
@@ -2325,6 +2671,7 @@
       state.terminalManager.loadPresets();
     }
     wireEvents();
+    syncExpertModeStatus();
     refreshDevicesAndMaybeInspect();
     connectTelemetryWs();
   }
